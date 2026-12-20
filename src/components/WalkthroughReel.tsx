@@ -546,7 +546,7 @@ export function WalkthroughReel({
                       )}
                     </span>
                     <span className="eval-pill light">
-                      {formatEval(m.cpWhiteAfter, m.mateWhiteAfter, m.whiteWinAfter)}
+                      {formatEval(stage.cp, stage.mate, stage.whiteWin)}
                     </span>
                   </div>
                   <p className="coach-speech-copy">

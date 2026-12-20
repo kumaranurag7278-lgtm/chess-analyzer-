@@ -1467,13 +1467,13 @@ dialog::backdrop {
   z-index: 1;
 }
 
-.mini-board piece {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
+.cg-wrap.mini-board .mini-sq piece {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  background-size: 100% 100% !important;
+  background-repeat: no-repeat !important;
   z-index: 2;
   pointer-events: none;
 }
