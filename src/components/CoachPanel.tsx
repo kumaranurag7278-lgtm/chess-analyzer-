@@ -39,6 +39,18 @@ interface CoachPanelProps {
   onAskAiForMove: (move: AnalyzedMove) => void;
 }
 
+const VERDICT_PHRASE: Record<AnalyzedMove['classification'], string> = {
+  brilliant: 'is brilliant!!',
+  great: 'is a great move!',
+  best: 'is the best move',
+  excellent: 'is an excellent move',
+  good: 'is a good move',
+  book: 'is a book move',
+  inaccuracy: 'is an inaccuracy',
+  mistake: 'is a mistake',
+  blunder: 'is a blunder',
+};
+
 export function CoachPanel({
   move,
   hasAnalysis,
@@ -225,23 +237,19 @@ export function CoachPanel({
           <div className="coach-verdict-row">
             <span className="coach-verdict-title" style={{ color: '#262421' }}>
               <span style={{ color: meta.color, fontFamily: 'var(--font-mono)' }}>{move.san}</span>
-              <span>is {meta.label === 'Inaccuracy' ? 'an' : 'a'} {meta.label.toLowerCase()}</span>
+              <span>{VERDICT_PHRASE[move.classification]}</span>
             </span>
             <span className="eval-pill light">
               {formatEval(move.cpWhiteAfter, move.mateWhiteAfter, move.whiteWinAfter)}
             </span>
           </div>
-          <p className="coach-speech-copy">
-            <strong>{move.headline}.</strong> {move.explanation}
-          </p>
+          <p className="coach-speech-copy">{move.explanation}</p>
           <div className="coach-speech-meta">
-            <span>
-              Win%: {move.winBefore.toFixed(0)}% → {move.winAfter.toFixed(0)}%
-            </span>
             <span style={{ textTransform: 'capitalize' }}>
               {move.phase}
               {move.eco ? ` · ${move.eco}` : ''}
             </span>
+            <span>{move.headline}</span>
           </div>
         </div>
       </div>

@@ -16,7 +16,6 @@ import {
   classifyMove,
   detectPhase,
   EMPTY_CLASS_COUNTS,
-  formatEval,
   winChanceForSide,
 } from './evalMath';
 import { findDeepestOpening } from '../data/openings';
@@ -625,8 +624,11 @@ export function buildAnalyzedMove(params: {
   const { headline, explanation, betterExplanation } = composeCoachingText({
     move,
     classification,
+    winBefore: bestWinForMover,
+    winAfter: actualWinForMover,
     winLoss,
     bestMoveSan,
+    refutationLineUci,
     refutationLineSan,
     facts,
     bestFacts,
@@ -726,11 +728,124 @@ export function buildAnalyzedMove(params: {
   };
 }
 
+function describeGameSwing(winBefore: number, winAfter: number, oppName: string): string {
+  if (winBefore >= 68 && winAfter <= 35) {
+    return `throws away a winning game and lets ${oppName} turn the tables`;
+  }
+  if (winBefore >= 65 && winAfter <= 55) {
+    return `lets a strong advantage slip away`;
+  }
+  if (winBefore >= 55 && winAfter <= 42) {
+    return `hands the upper hand over to ${oppName}`;
+  }
+  if (winBefore >= 40 && winAfter <= 28) {
+    return `puts you in serious trouble`;
+  }
+  if (winBefore <= 32 && winAfter <= 18) {
+    return `makes a difficult position even harder to defend`;
+  }
+  return `gives ${oppName} the initiative`;
+}
+
+function describeOpponentReply(
+  fenAfter: string,
+  refUci: string | undefined,
+  oppName: string,
+  moverSide: Side
+): { headlineHint?: string; phrase: string } | null {
+  if (!refUci || refUci.length < 4) return null;
+  const sim = new Chess(fenAfter);
+  const from = refUci.slice(0, 2) as Square;
+  const to = refUci.slice(2, 4) as Square;
+  const promotion = (refUci[4] as PieceSymbol) || undefined;
+  const enemyPiece = sim.get(from);
+  if (!enemyPiece) return null;
+
+  try {
+    const m = sim.move({ from, to, promotion });
+    if (!m) return null;
+
+    if (sim.isCheckmate()) {
+      return {
+        headlineHint: 'Allows checkmate',
+        phrase: `${oppName} can checkmate you immediately with ${m.san}`,
+      };
+    }
+
+    // Check if the reply delivers a fork
+    const forkTargets = detectForkFromSquare(sim, m.to, opp(moverSide));
+    if (forkTargets.length >= 2) {
+      const a = PIECE_NAME[forkTargets[0].type];
+      const b = PIECE_NAME[forkTargets[1].type];
+      return {
+        headlineHint: 'Walks into a fork',
+        phrase: `${oppName} can play ${m.san}, attacking your ${a} and ${b} at the same time`,
+      };
+    }
+
+    // Check if the reply captures a valuable piece
+    if (m.captured && PIECE_VALUE[m.captured] >= 3) {
+      return {
+        headlineHint: `Loses your ${PIECE_NAME[m.captured]}`,
+        phrase: `${oppName} can simply win your ${PIECE_NAME[m.captured]} with ${m.san}`,
+      };
+    }
+
+    if (sim.isCheck()) {
+      return {
+        headlineHint: 'Exposes your king',
+        phrase: `${oppName} can jump in with ${m.san}, putting your king under pressure`,
+      };
+    }
+
+    // Check if reply attacks our Queen or Rook directly
+    const attackedValuable = findHangingPieces(sim, moverSide).find(
+      (h) => h.bySq === m.to && PIECE_VALUE[h.type] >= 5
+    );
+    if (attackedValuable) {
+      return {
+        headlineHint: `Leaves your ${PIECE_NAME[attackedValuable.type]} vulnerable`,
+        phrase: `${oppName} gains time with ${m.san}, attacking your ${PIECE_NAME[attackedValuable.type]}`,
+      };
+    }
+
+    // Center pawn break / strike
+    if (m.piece === 'p' && (['d4', 'd5', 'e4', 'e5', 'c4', 'c5'] as string[]).includes(m.to)) {
+      return {
+        headlineHint: 'Gives up the center',
+        phrase: `${oppName} strikes back in the center with ${m.san}`,
+      };
+    }
+
+    if (m.captured === 'p') {
+      return {
+        headlineHint: 'Drops a pawn',
+        phrase: `${oppName} can pick up your pawn on ${m.to} with ${m.san}`,
+      };
+    }
+
+    if (m.san === 'O-O' || m.san === 'O-O-O') {
+      return {
+        phrase: `${oppName} gets their king to safety with ${m.san} and prepares to attack`,
+      };
+    }
+
+    return {
+      phrase: `${oppName} gets strong counterplay with ${m.san}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function composeCoachingText(params: {
   move: LoadedGame['moves'][number];
   classification: MoveClass;
+  winBefore: number;
+  winAfter: number;
   winLoss: number;
   bestMoveSan: string | null;
+  refutationLineUci: string[];
   refutationLineSan: string[];
   facts: TacticalFact[];
   bestFacts: TacticalFact[];
@@ -744,122 +859,186 @@ function composeCoachingText(params: {
   const {
     move,
     classification,
-    winLoss,
+    winBefore,
+    winAfter,
     bestMoveSan,
-    refutationLineSan,
+    refutationLineUci,
     facts,
     bestFacts,
     openingInfo,
     isBest,
     isSacrifice,
-    secondBestGap,
-    evalBefore,
     evalAfter,
   } = params;
 
-  const sideName = move.side === 'w' ? 'White' : 'Black';
   const oppName = move.side === 'w' ? 'Black' : 'White';
   const topFact = facts[0];
+  const negativeFact = facts.find(
+    (f) =>
+      f.kind === 'mate' ||
+      f.kind === 'hanging' ||
+      f.kind === 'fork' ||
+      f.kind === 'material_loss'
+  );
+  const positionalFact = facts.find(
+    (f) =>
+      f.kind === 'development' ||
+      f.kind === 'center' ||
+      f.kind === 'castle' ||
+      f.kind === 'check' ||
+      f.kind === 'promotion' ||
+      f.kind === 'fork'
+  );
   const topBestFact = bestFacts[0];
-  const refReply = refutationLineSan[0];
-  const evalStr = formatEval(evalAfter.scoreCpWhite, evalAfter.scoreMateWhite, evalAfter.winChanceWhite);
+  const replyInsight = describeOpponentReply(
+    move.fenAfter,
+    refutationLineUci[0],
+    oppName,
+    move.side
+  );
 
   if (classification === 'book') {
     return {
-      headline: openingInfo ? `${openingInfo.name}` : 'Book opening move',
+      headline: openingInfo ? openingInfo.name : 'Book move',
       explanation: openingInfo
-        ? `${move.san} is a well-known theory move in the ${openingInfo.name} (${openingInfo.eco}). Good opening fundamentals!`
-        : `${move.san} follows standard opening theory.`,
+        ? `A standard opening move in the ${openingInfo.name}. You’re off to a solid start!`
+        : `This follows well-known opening theory and keeps the game balanced.`,
     };
   }
 
   if (classification === 'brilliant') {
     return {
-      headline: isSacrifice ? 'Brilliant sacrifice!' : 'Brilliant find!',
+      headline: isSacrifice ? 'Brilliant sacrifice!' : 'Brilliant move!',
       explanation: topFact
-        ? `${move.san} is a brilliant move! ${topFact.detail} Even after giving up material, Stockfish confirms ${sideName} stays ahead (${evalStr}).`
-        : `${move.san} sacrifices material for a winning tactical attack. Evaluation is now ${evalStr}.`,
+        ? `What a find! ${topFact.detail} The attack gives you a huge advantage.`
+        : `A brave sacrifice that creates a powerful tactical attack against ${oppName}.`,
     };
   }
 
   if (classification === 'great') {
     return {
-      headline: 'The only strong move!',
-      explanation: `Great vision! ${move.san} was the key move here—every alternative was roughly ${Math.round(
-        secondBestGap
-      )}% worse in win probability.${topFact ? ` ${topFact.detail}` : ''}`,
+      headline: 'The only winning idea!',
+      explanation: positionalFact
+        ? `You found the critical move in a tricky position. ${positionalFact.detail}`
+        : `Nice vision! This was the one key move that kept you in control of the game.`,
     };
   }
 
   if (classification === 'best' || isBest) {
+    if (evalAfter.scoreMateWhite !== null && evalAfter.scoreMateWhite === 0) {
+      return {
+        headline: 'Checkmate!',
+        explanation: `Game over—well played!`,
+      };
+    }
     return {
-      headline: topFact ? topFact.label : 'Engine’s #1 choice',
+      headline: topFact ? topFact.label : 'Best move',
       explanation: topFact
-        ? `${move.san} is the best move. ${topFact.detail}`
-        : `${move.san} is Stockfish's top choice, keeping the position at ${evalStr}.`,
+        ? `${topFact.detail}`
+        : `The strongest choice in this position, keeping the game moving in your favor.`,
     };
   }
 
   if (classification === 'excellent') {
     return {
-      headline: 'Very strong move',
-      explanation: `${move.san} is nearly as strong as the top choice (${bestMoveSan ?? 'engine best'}).${
-        topFact ? ` ${topFact.detail}` : ' Your position remains rock solid.'
-      }`,
+      headline: 'Strong move',
+      explanation: positionalFact
+        ? `${positionalFact.detail} Nearly as strong as the very best move.`
+        : `A very solid move that keeps your position in great shape.`,
     };
   }
 
   if (classification === 'good') {
     return {
-      headline: 'Solid move',
-      explanation: `${move.san} is a playable move (only ${winLoss.toFixed(1)}% win chance difference).${
-        bestMoveSan ? ` ${bestMoveSan} was slightly sharper.` : ''
-      }`,
+      headline: 'Playable move',
+      explanation: bestMoveSan
+        ? `This is a reasonable move, though ${bestMoveSan} would have put a bit more pressure on ${oppName}.`
+        : `A solid, playable choice that doesn't hurt your position.`,
     };
   }
 
-  // Inaccuracy, Mistake, or Blunder
-  const severityWord =
-    classification === 'blunder'
-      ? 'is a blunder'
-      : classification === 'mistake'
-      ? 'is a mistake'
-      : 'is a small inaccuracy';
+  // Inaccuracy, Mistake, or Blunder — simple, natural Chess.com-style coaching prose!
+  const swingText = describeGameSwing(winBefore, winAfter, oppName);
 
-  const headlineMap: Record<'inaccuracy' | 'mistake' | 'blunder', string> = {
-    inaccuracy: topFact ? topFact.label : 'Slightly imprecise',
-    mistake: topFact ? topFact.label : 'Missed a better plan',
-    blunder: topFact ? topFact.label : 'Big evaluation swing',
-  };
+  // If player developed/castled/checked, acknowledge the intent briefly before explaining the downside
+  const intentPrefix =
+    positionalFact?.kind === 'development'
+      ? `This brings a piece out, `
+      : positionalFact?.kind === 'castle'
+      ? `Castling is usually good, `
+      : positionalFact?.kind === 'center'
+      ? `This puts a piece in the center, `
+      : '';
 
-  let explanation = `${move.san} ${severityWord}, dropping ${winLoss.toFixed(1)}% win chance (eval ${formatEval(
-    evalBefore.scoreCpWhite,
-    evalBefore.scoreMateWhite,
-    evalBefore.winChanceWhite
-  )} → ${evalStr}). `;
+  let headline: string;
+  let explanation: string;
 
-  if (topFact && (topFact.kind === 'mate' || topFact.kind === 'hanging' || topFact.kind === 'fork' || topFact.kind === 'material_loss')) {
-    explanation += topFact.detail;
-  } else if (refReply) {
-    explanation += `It gives ${oppName} a strong reply with ${refReply}${
-      refutationLineSan[1] ? ` (followed by ${refutationLineSan.slice(1, 3).join(' ')})` : ''
-    }.`;
+  if (negativeFact?.kind === 'mate') {
+    headline = negativeFact.label;
+    explanation = negativeFact.label.toLowerCase().includes('missed')
+      ? `You had a forced checkmate available here! Playing ${bestMoveSan} would have ended the game.`
+      : `${oppName} now has a forced checkmate sequence${
+          refutationLineUci[0] && replyInsight ? ` — ${replyInsight.phrase.charAt(0).toLowerCase() + replyInsight.phrase.slice(1)}` : ''
+        }.`;
+  } else if (negativeFact?.kind === 'fork') {
+    headline = 'Walks into a fork';
+    explanation = `${intentPrefix ? `${intentPrefix}but it ` : 'This '}${swingText}. ${
+      replyInsight ? `${replyInsight.phrase}.` : negativeFact.detail
+    }`;
+  } else if (negativeFact?.kind === 'hanging') {
+    headline = negativeFact.label === 'Hanging piece' ? 'Leaves a piece undefended' : 'Walks into a bad trade';
+    explanation = `${intentPrefix ? `${intentPrefix}but it ` : 'This '}${negativeFact.detail.charAt(0).toLowerCase() + negativeFact.detail.slice(1)}`;
+  } else if (negativeFact?.kind === 'material_loss') {
+    headline = 'Drops material';
+    explanation = `${intentPrefix ? `${intentPrefix}but it ` : 'This '}${swingText}. ${
+      replyInsight ? `${replyInsight.phrase}.` : negativeFact.detail
+    }`;
+  } else if (replyInsight) {
+    headline =
+      replyInsight.headlineHint ??
+      (classification === 'blunder'
+        ? 'Big turning point'
+        : classification === 'mistake'
+        ? 'Gives away control'
+        : 'Slightly passive');
+    explanation = intentPrefix
+      ? `${intentPrefix}but ${replyInsight.phrase}, which ${swingText}.`
+      : `This ${swingText} because ${replyInsight.phrase}.`;
   } else {
-    explanation += `There was a much stronger continuation available in this position.`;
+    headline =
+      classification === 'blunder'
+        ? 'Big turning point'
+        : classification === 'mistake'
+        ? 'Missed a stronger plan'
+        : 'A small slip';
+    explanation = intentPrefix
+      ? `${intentPrefix}but it ${swingText}.`
+      : `This ${swingText}.`;
   }
 
   let betterExplanation: string | undefined;
   if (bestMoveSan) {
-    betterExplanation = `${bestMoveSan} was better`;
-    if (topBestFact) {
-      betterExplanation += `: ${topBestFact.detail.charAt(0).toLowerCase() + topBestFact.detail.slice(1)}`;
+    if (topBestFact?.kind === 'mate') {
+      betterExplanation = `${bestMoveSan} wins by forced checkmate.`;
+    } else if (topBestFact?.kind === 'material_gain') {
+      betterExplanation = `${bestMoveSan} wins material and takes control of the game.`;
+    } else if (topBestFact?.kind === 'capture') {
+      betterExplanation = `${bestMoveSan} ${topBestFact.detail.charAt(0).toLowerCase() + topBestFact.detail.slice(1)}`;
+    } else if (topBestFact?.kind === 'castle') {
+      betterExplanation = `${bestMoveSan} gets your king to safety and brings your rook into play.`;
+    } else if (topBestFact?.kind === 'development') {
+      betterExplanation = `${bestMoveSan} activates a piece safely without giving ${oppName} counterplay.`;
+    } else if (topBestFact?.kind === 'center') {
+      betterExplanation = `${bestMoveSan} stakes a claim in the center and keeps things solid.`;
+    } else if (topBestFact?.kind === 'check') {
+      betterExplanation = `${bestMoveSan} puts ${oppName}'s king on the back foot and keeps the attack going.`;
     } else {
-      betterExplanation += ` because it keeps the position under control and denies ${oppName}'s counterplay.`;
+      betterExplanation = `${bestMoveSan} keeps your pieces safer and stops ${oppName} from taking over.`;
     }
   }
 
   return {
-    headline: headlineMap[classification],
+    headline,
     explanation,
     betterExplanation,
   };
