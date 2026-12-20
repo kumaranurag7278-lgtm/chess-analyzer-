@@ -1322,7 +1322,7 @@ export default function App() {
           role="status"
           style={{
             position: 'fixed',
-            bottom: 18,
+            top: 58,
             left: '50%',
             transform: 'translateX(-50%)',
             background: '#1e1c19',
@@ -1334,6 +1334,7 @@ export default function App() {
             fontWeight: 700,
             boxShadow: '0 10px 30px rgba(0,0,0,0.55)',
             zIndex: 100,
+            pointerEvents: 'none',
           }}
         >
           {toast}

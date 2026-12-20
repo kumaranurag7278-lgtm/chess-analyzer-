@@ -18,7 +18,7 @@ import { findDeepestOpening, matchOpeningAtPly } from '../data/openings';
 import { buildAnalyzedMove, buildGameReport } from './tactics';
 import { StockfishAnalyzer } from './stockfishEngine';
 
-const CACHE_KEY = 'chesslens.careerCache.v1';
+const CACHE_KEY = 'chesslens.careerCache.v2';
 const MAX_CACHED_GAMES = 20;
 
 interface CacheMap {

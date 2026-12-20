@@ -56,11 +56,33 @@ export class StockfishAnalyzer {
     });
   }
 
+  private syncReady(): Promise<void> {
+    const worker = this.worker;
+    if (!worker) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => {
+        this.currentListener = null;
+        resolve();
+      }, 4000);
+      this.currentListener = (line: string) => {
+        if (line === 'readyok') {
+          clearTimeout(timeout);
+          this.currentListener = null;
+          resolve();
+        }
+      };
+      worker.postMessage('isready');
+    });
+  }
+
   async setMultiPv(count: 1 | 2): Promise<void> {
     await this.init();
     if (this.currentMultiPv === count) return;
+    this.worker!.postMessage('stop');
+    await this.syncReady();
     this.worker!.postMessage(`setoption name MultiPV value ${count}`);
     this.currentMultiPv = count;
+    await this.syncReady();
   }
 
   resetCancelled(): void {
@@ -91,8 +113,7 @@ export class StockfishAnalyzer {
   async evaluatePosition(fen: string, depth: number, multiPv: 1 | 2 = 2): Promise<PositionAnalysis> {
     await this.init();
     if (this.currentMultiPv !== multiPv) {
-      this.worker!.postMessage(`setoption name MultiPV value ${multiPv}`);
-      this.currentMultiPv = multiPv;
+      await this.setMultiPv(multiPv);
     }
     const worker = this.worker!;
     const chess = new Chess(fen);

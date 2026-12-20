@@ -294,6 +294,9 @@ export function WalkthroughReel({
       }
     }
     const fakeBestBadge: AnalyzedMove = { ...m, classification: 'best' };
+    const prevMove = m.ply >= 2 ? clip.bundle.analyzedMoves[m.ply - 2] : null;
+    const beforeCp = prevMove ? prevMove.cpWhiteAfter : clip.bundle.startEval.scoreCpWhite;
+    const beforeMate = prevMove ? prevMove.mateWhiteAfter : clip.bundle.startEval.scoreMateWhite;
     return {
       fen: sim.fen(),
       lastMove: lastM,
@@ -301,8 +304,8 @@ export function WalkthroughReel({
       badgeSquare: lastM ? lastM[1] : null,
       badgeMove: fakeBestBadge,
       whiteWin: m.side === 'w' ? m.winBefore : 100 - m.winBefore,
-      cp: null,
-      mate: null,
+      cp: beforeCp,
+      mate: beforeMate,
     };
   }, [clip, beat]);
 

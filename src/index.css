@@ -481,7 +481,7 @@ dialog::backdrop {
   height: 100%;
 }
 
-.cg-wrap {
+.board-frame .cg-wrap {
   width: 100% !important;
   height: 100% !important;
 }
@@ -1421,6 +1421,7 @@ dialog::backdrop {
    ========================================================= */
 .mini-board {
   position: relative;
+  display: block;
   flex-shrink: 0;
   border-radius: 4px;
   overflow: hidden;
