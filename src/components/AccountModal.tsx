@@ -107,16 +107,11 @@ export function AccountModal({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
-      setError(null);
-      if (account) {
-        setPlatform(account.platform);
-        setUsername(account.username);
-      }
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open, account]);
+  }, [open]);
 
   // Light-dismiss fallback for browsers without closedby support (Safari)
   useEffect(() => {

@@ -1,6 +1,7 @@
-import { ArrowRight, RotateCcw, Sparkles, TrendingUp } from 'lucide-react';
+import { ArrowRight, MessageSquare, RotateCcw, TrendingUp } from 'lucide-react';
 import type { AnalyzedMove, GameMeta, GameReport, MoveClass, Side } from '../types/chess';
 import { CLASS_META } from '../lib/evalMath';
+import { MoveBadge } from './MoveBadge';
 
 interface ReportPanelProps {
   meta: GameMeta;
@@ -142,38 +143,85 @@ export function ReportPanel({
         </div>
       </div>
 
-      {/* Classification Table */}
-      <table className="breakdown-table">
-        <thead>
-          <tr>
-            <th className="num">White</th>
-            <th style={{ textAlign: 'center' }}>Move Quality</th>
-            <th className="num">Black</th>
-          </tr>
-        </thead>
-        <tbody>
-          {ORDERED_CLASSES.map((cls) => {
-            const m = CLASS_META[cls];
-            const wCount = report.white.counts[cls];
-            const bCount = report.black.counts[cls];
-            if (wCount === 0 && bCount === 0 && (cls === 'brilliant' || cls === 'great')) return null;
-            return (
-              <tr key={cls}>
-                <td className="num" style={{ color: wCount > 0 ? m.color : 'var(--text-muted)' }}>
-                  {wCount}
-                </td>
-                <td style={{ textAlign: 'center', fontWeight: 600, color: m.color }}>
-                  <span style={{ fontFamily: 'var(--font-mono)', marginRight: 6 }}>{m.symbol}</span>
-                  {m.label}
-                </td>
-                <td className="num" style={{ color: bCount > 0 ? m.color : 'var(--text-muted)' }}>
-                  {bCount}
-                </td>
+      {/* Classification Tables (White & Black) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: 10,
+        }}
+      >
+        {(
+          [
+            { side: 'White', name: meta.white, counts: report.white.counts },
+            { side: 'Black', name: meta.black, counts: report.black.counts },
+          ] as const
+        ).map((player) => (
+          <table key={player.side} className="breakdown-table" aria-label={`${player.side} move classifications`}>
+            <thead>
+              <tr>
+                <th>{player.side} · {player.name}</th>
+                <th className="num">Count</th>
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            </thead>
+            <tbody>
+              {ORDERED_CLASSES.map((cls) => {
+                const m = CLASS_META[cls];
+                const count = player.counts[cls];
+                return (
+                  <tr key={cls}>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <MoveBadge classification={cls} size="sm" />
+                        <span style={{ fontWeight: 600, color: count > 0 ? m.color : 'var(--text-secondary)' }}>
+                          {m.label}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="num" style={{ color: count > 0 ? m.color : 'var(--text-muted)' }}>
+                      {count}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ))}
+      </div>
+
+      {/* Classification Legend */}
+      <div
+        style={{
+          background: 'var(--bg-subtle)',
+          border: '1px solid var(--border)',
+          borderRadius: 10,
+          padding: '10px 12px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+        }}
+      >
+        <div className="section-heading">Badge Legend</div>
+        {ORDERED_CLASSES.map((cls) => {
+          const m = CLASS_META[cls];
+          return (
+            <div
+              key={cls}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: '0.76rem',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <MoveBadge classification={cls} size={16} />
+              <strong style={{ color: 'var(--text-primary)', minWidth: 74 }}>{m.label}</strong>
+              <span>{m.legend}</span>
+            </div>
+          );
+        })}
+      </div>
 
       {/* AI Coach Game Summary */}
       {report.aiSummary && (
@@ -191,7 +239,7 @@ export function ReportPanel({
           onClick={onGenerateAiSummary}
           disabled={aiSummaryLoading}
         >
-          <Sparkles size={15} color="#c084fc" />
+          <MessageSquare size={15} strokeWidth={1.75} />
           {aiSummaryLoading ? 'Generating Match Summary…' : 'Generate AI Coach Game Summary'}
         </button>
       )}

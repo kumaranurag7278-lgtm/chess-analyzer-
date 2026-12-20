@@ -300,11 +300,112 @@ export interface ConnectedAccount {
   rememberForever: boolean;
 }
 
+export type MistakeCategory = 'thrown_win' | 'opening' | 'tactics' | 'endgame';
+
+export type TacticalSubtype = 'hanging' | 'fork' | 'missed';
+
+export interface TaggedMistake {
+  gameId: string;
+  ply: number;
+  winLoss: number;
+  category: MistakeCategory;
+  tacticalSubtype?: TacticalSubtype;
+  san?: string;
+  bestMoveSan?: string | null;
+  moveNumber?: number;
+  headline?: string;
+}
+
+export interface ThrownWinProof {
+  gameId: string;
+  peakWin: number;
+  collapsePly: number;
+  collapseMoveNumber: number;
+  collapseSan: string;
+  bestMoveSan: string | null;
+  winAfterCollapse: number;
+  winLoss: number;
+}
+
+export interface FlaggedOpening {
+  eco: string;
+  name: string;
+  games: number;
+  avgWinAtPly24: number;
+  firstNonBookMove: {
+    gameId: string;
+    ply: number;
+    moveNumber: number;
+    san: string;
+    bestMoveSan: string | null;
+    winLoss: number;
+  } | null;
+}
+
+export interface EndgameAudit {
+  gamesReached: number;
+  middlegameAccuracy: number | null;
+  endgameAccuracy: number | null;
+  accuracyDrop: number | null;
+  flagged: boolean;
+  unconvertedWinningEndgames: Array<{
+    gameId: string;
+    winAtEndgameStart: number;
+    outcome: 'loss' | 'draw';
+    worstPly: number | null;
+    worstWinLoss: number;
+  }>;
+}
+
+export interface WeaknessSummary {
+  category: MistakeCategory;
+  pointsLost: number;
+  gamesAffected: number;
+  totalGames: number;
+  topExamples: TaggedMistake[];
+  lowConfidence: boolean;
+}
+
+export interface StrengthSummary {
+  category: MistakeCategory;
+  pointsLost: number;
+  gamesAffected: number;
+  totalGames: number;
+}
+
+export type PieceCode = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
+
+export interface PieceErrorStat {
+  piece: PieceCode;
+  label: string;
+  totalMoves: number;
+  inaccuracies: number;
+  mistakes: number;
+  blunders: number;
+  errorRate: number;
+  totalWinLoss: number;
+  avgWinLoss: number;
+}
+
+export interface PhaseErrorStat {
+  phase: GamePhase;
+  label: string;
+  moves: number;
+  inaccuracies: number;
+  mistakes: number;
+  blunders: number;
+  avgWinLoss: number;
+}
+
 export interface CareerReport {
   username: string;
   platform: 'chesscom' | 'lichess';
   scanMode: CareerScanMode;
   totalGames: number;
+  totalUserMoves: number;
+  moveQualityTotals: Record<MoveClass, number>;
+  pieceErrorStats: PieceErrorStat[];
+  phaseErrorStats: PhaseErrorStat[];
   record: {
     wins: number;
     losses: number;
@@ -326,5 +427,12 @@ export interface CareerReport {
   games: CareerGameSummary[];
   topFixes: CareerFixTip[];
   aiSummary?: string;
+  taggedMistakes: TaggedMistake[];
+  thrownWins: ThrownWinProof[];
+  flaggedOpenings: FlaggedOpening[];
+  tacticalBreakdown: Record<TacticalSubtype, TaggedMistake[]>;
+  endgameAudit: EndgameAudit;
+  weaknesses: WeaknessSummary[];
+  strength: StrengthSummary | null;
 }
 

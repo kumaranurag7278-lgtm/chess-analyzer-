@@ -31,6 +31,25 @@ npm run build
 npm run preview
 ```
 
+## How the Player Review works
+
+Player Review scans your last 5–15 games locally with Stockfish WASM, converts centipawns to Win% from your perspective, and ranks your weaknesses by **total Win% points lost** (not by how often an error occurred).
+
+### The Four Criteria & Thresholds
+
+1. **Thrown Wins:** A game counts if you reached **≥ 75% Win%** at any point and did not win. The first move after that peak where your Win% dropped **below 60%** is saved as the collapse proof.
+2. **Openings:** Games are grouped by ECO opening name and averaged at **ply 24** (move 12). An opening is flagged if it appears in **at least 2 games** and averages **≤ 40% Win%** (10+ points below 50%). The first non-book move and its Win% loss are recorded.
+3. **Tactics:** Any move losing **> 10% Win%** is checked with the tactical detector and grouped into **hanging** (leaves a piece worth 3+ undefended), **fork** (allows a fork), or **missed** (misses a forced mate or free piece).
+4. **Endgames:** Only games that reach an endgame phase are counted. Endgame accuracy is compared against middlegame accuracy across those games (flagged if **10+ points lower**), and any winning endgame (**≥ 65% Win%** at endgame start) that was not converted is reported.
+
+Categories supported by **fewer than 2 games** are marked **low confidence**. The category with the fewest Win% points lost is highlighted as your **Strength**.
+
+### Limits
+
+- **Small sample sizes:** 5–15 games can over-weight one bad game or an unfamiliar opening; use the *low confidence* badge and filters to check consistency.
+- **Engine depth noise:** Browser Stockfish runs at fast scan depths (7–13) so evaluations can shift slightly on sharp tactical lines compared to deep server analysis.
+- **Clock & psychology:** Time trouble and flag/resignation decisions are not visible from board evaluation alone.
+
 ## Notes
 
 - Stockfish 19 single-threaded lite WASM (`public/stockfish/`) is included so the app works without requiring `Cross-Origin-Opener-Policy` / `SharedArrayBuffer` headers.

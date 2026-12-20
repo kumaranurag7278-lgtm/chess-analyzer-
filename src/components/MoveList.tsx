@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react';
-import type { AnalyzedMove, LoadedGame } from '../types/chess';
+import type { AnalyzedMove, LoadedGame, Side } from '../types/chess';
 import { CLASS_META } from '../lib/evalMath';
+import { MoveBadge } from './MoveBadge';
 
 interface MoveListProps {
   game: LoadedGame;
   analyzedMoves: AnalyzedMove[];
   currentPly: number;
+  reviewSide?: Side | null;
   onSelectPly: (ply: number) => void;
 }
 
-export function MoveList({ game, analyzedMoves, currentPly, onSelectPly }: MoveListProps) {
+export function MoveList({ game, analyzedMoves, currentPly, reviewSide = null, onSelectPly }: MoveListProps) {
   const activeRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -35,15 +37,6 @@ export function MoveList({ game, analyzedMoves, currentPly, onSelectPly }: MoveL
     const analyzed = analyzedMoves[m.ply - 1];
     const meta = analyzed ? CLASS_META[analyzed.classification] : null;
     const isActive = currentPly === m.ply;
-    const showBadge =
-      meta &&
-      analyzed &&
-      (analyzed.classification === 'brilliant' ||
-        analyzed.classification === 'great' ||
-        analyzed.classification === 'blunder' ||
-        analyzed.classification === 'mistake' ||
-        analyzed.classification === 'inaccuracy' ||
-        analyzed.classification === 'book');
 
     return (
       <button
@@ -51,20 +44,17 @@ export function MoveList({ game, analyzedMoves, currentPly, onSelectPly }: MoveL
         type="button"
         className={`move-cell ${isActive ? 'active' : ''}`}
         onClick={() => onSelectPly(m.ply)}
+        aria-current={isActive ? 'step' : undefined}
       >
-        <span>{m.san}</span>
-        {showBadge && meta && (
-          <span
-            className="move-dot"
-            style={
-              analyzed.classification === 'blunder' || analyzed.classification === 'mistake'
-                ? { backgroundColor: meta.color, color: '#ffffff' }
-                : { backgroundColor: meta.bg, color: meta.color }
-            }
-            title={meta.label}
-          >
-            {meta.shortLabel}
-          </span>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {m.san}
+        </span>
+        {analyzed && meta && (!reviewSide || analyzed.side === reviewSide) && (
+          <MoveBadge
+            classification={analyzed.classification}
+            size={16}
+            title={`${m.san} — ${meta.label}`}
+          />
         )}
       </button>
     );

@@ -9,13 +9,27 @@ import type {
   CareerProofCard,
   CareerReport,
   CareerScanMode,
+  EndgameAudit,
+  FlaggedOpening,
+  GamePhase,
   LoadedGame,
+  MistakeCategory,
+  MoveClass,
+  PhaseErrorStat,
+  PieceCode,
+  PieceErrorStat,
   PositionAnalysis,
   RemoteGameSummary,
   Side,
+  StrengthSummary,
+  TacticalSubtype,
+  TaggedMistake,
+  ThrownWinProof,
+  WeaknessSummary,
 } from '../types/chess';
 import { findDeepestOpening, matchOpeningAtPly } from '../data/openings';
-import { buildAnalyzedMove, buildGameReport } from './tactics';
+import { aggregateAccuracy, detectPhase, EMPTY_CLASS_COUNTS, winChanceForSide } from './evalMath';
+import { buildAnalyzedMove, buildGameReport, classifyTacticalError } from './tactics';
 import { StockfishAnalyzer } from './stockfishEngine';
 
 const CACHE_KEY = 'chesslens.careerCache.v2';
@@ -314,6 +328,469 @@ function avg(nums: Array<number | null | undefined>): number | null {
   return Math.round((valid.reduce((a, b) => a + b, 0) / valid.length) * 10) / 10;
 }
 
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+function pieceFromSan(san: string): PieceCode {
+  if (san.startsWith('N')) return 'n';
+  if (san.startsWith('B')) return 'b';
+  if (san.startsWith('R')) return 'r';
+  if (san.startsWith('Q')) return 'q';
+  if (san.startsWith('K') || san.startsWith('O-O')) return 'k';
+  return 'p';
+}
+
+const PIECE_LABELS: Record<PieceCode, string> = {
+  q: 'Queen',
+  r: 'Rook',
+  b: 'Bishop',
+  n: 'Knight',
+  p: 'Pawn',
+  k: 'King',
+};
+
+const PHASE_LABELS: Record<GamePhase, string> = {
+  opening: 'Opening',
+  middlegame: 'Middlegame',
+  endgame: 'Endgame',
+};
+
+function computeDetailedMoveStats(games: CareerGameSummary[]): {
+  totalUserMoves: number;
+  moveQualityTotals: Record<MoveClass, number>;
+  pieceErrorStats: PieceErrorStat[];
+  phaseErrorStats: PhaseErrorStat[];
+} {
+  const moveQualityTotals = EMPTY_CLASS_COUNTS();
+  let totalUserMoves = 0;
+
+  const pieceMap = new Map<
+    PieceCode,
+    { totalMoves: number; inaccuracies: number; mistakes: number; blunders: number; totalWinLoss: number }
+  >();
+  for (const p of ['q', 'r', 'b', 'n', 'p', 'k'] as PieceCode[]) {
+    pieceMap.set(p, { totalMoves: 0, inaccuracies: 0, mistakes: 0, blunders: 0, totalWinLoss: 0 });
+  }
+
+  const phaseMap = new Map<
+    GamePhase,
+    { moves: number; inaccuracies: number; mistakes: number; blunders: number; totalWinLoss: number }
+  >();
+  for (const ph of ['opening', 'middlegame', 'endgame'] as GamePhase[]) {
+    phaseMap.set(ph, { moves: 0, inaccuracies: 0, mistakes: 0, blunders: 0, totalWinLoss: 0 });
+  }
+
+  for (const g of games) {
+    for (const m of g.bundle.analyzedMoves) {
+      if (m.side !== g.userSide) continue;
+      totalUserMoves++;
+      moveQualityTotals[m.classification] = (moveQualityTotals[m.classification] ?? 0) + 1;
+
+      const pc = pieceFromSan(m.san);
+      const pEntry = pieceMap.get(pc)!;
+      pEntry.totalMoves++;
+      pEntry.totalWinLoss += m.winLoss;
+      if (m.classification === 'inaccuracy') pEntry.inaccuracies++;
+      else if (m.classification === 'mistake') pEntry.mistakes++;
+      else if (m.classification === 'blunder') pEntry.blunders++;
+
+      const phEntry = phaseMap.get(m.phase)!;
+      phEntry.moves++;
+      phEntry.totalWinLoss += m.winLoss;
+      if (m.classification === 'inaccuracy') phEntry.inaccuracies++;
+      else if (m.classification === 'mistake') phEntry.mistakes++;
+      else if (m.classification === 'blunder') phEntry.blunders++;
+    }
+  }
+
+  const pieceErrorStats: PieceErrorStat[] = Array.from(pieceMap.entries())
+    .map(([piece, s]) => {
+      const errors = s.inaccuracies + s.mistakes + s.blunders;
+      return {
+        piece,
+        label: PIECE_LABELS[piece],
+        totalMoves: s.totalMoves,
+        inaccuracies: s.inaccuracies,
+        mistakes: s.mistakes,
+        blunders: s.blunders,
+        errorRate: s.totalMoves > 0 ? round1((errors / s.totalMoves) * 100) : 0,
+        totalWinLoss: round1(s.totalWinLoss),
+        avgWinLoss: s.totalMoves > 0 ? round1(s.totalWinLoss / s.totalMoves) : 0,
+      };
+    })
+    .sort((a, b) => b.totalWinLoss - a.totalWinLoss || b.blunders - a.blunders);
+
+  const phaseErrorStats: PhaseErrorStat[] = (['opening', 'middlegame', 'endgame'] as GamePhase[]).map(
+    (phase) => {
+      const s = phaseMap.get(phase)!;
+      return {
+        phase,
+        label: PHASE_LABELS[phase],
+        moves: s.moves,
+        inaccuracies: s.inaccuracies,
+        mistakes: s.mistakes,
+        blunders: s.blunders,
+        avgWinLoss: s.moves > 0 ? round1(s.totalWinLoss / s.moves) : 0,
+      };
+    }
+  );
+
+  return { totalUserMoves, moveQualityTotals, pieceErrorStats, phaseErrorStats };
+}
+
+/**
+ * Rule 1: THROWN WINS
+ * A game counts if the user reached >= 75% Win% at any point and did not win.
+ * Collapse move = first user move after that peak where Win% dropped below 60%.
+ */
+export function detectThrownWins(games: CareerGameSummary[]): {
+  thrownWins: ThrownWinProof[];
+  mistakes: TaggedMistake[];
+} {
+  const thrownWins: ThrownWinProof[] = [];
+  const mistakes: TaggedMistake[] = [];
+
+  for (const g of games) {
+    if (g.outcome === 'win') continue;
+    const moves = g.bundle.analyzedMoves;
+    const startWin = winChanceForSide(g.bundle.startEval.winChanceWhite, g.userSide);
+    let peakWin = startWin;
+    let reachedPeak = startWin >= 75;
+
+    for (const m of moves) {
+      if (m.side === g.userSide) {
+        if (m.winBefore >= 75) {
+          reachedPeak = true;
+          if (m.winBefore > peakWin) peakWin = m.winBefore;
+        }
+        if (reachedPeak && m.winAfter < 60) {
+          thrownWins.push({
+            gameId: g.gameId,
+            peakWin: round1(peakWin),
+            collapsePly: m.ply,
+            collapseMoveNumber: m.moveNumber,
+            collapseSan: m.san,
+            bestMoveSan: m.bestMoveSan,
+            winAfterCollapse: round1(m.winAfter),
+            winLoss: round1(m.winLoss),
+          });
+          mistakes.push({
+            gameId: g.gameId,
+            ply: m.ply,
+            winLoss: round1(m.winLoss),
+            category: 'thrown_win',
+            san: m.san,
+            bestMoveSan: m.bestMoveSan,
+            moveNumber: m.moveNumber,
+            headline: m.headline,
+          });
+          break;
+        }
+      }
+      const userWinAfter = winChanceForSide(m.whiteWinAfter, g.userSide);
+      if (userWinAfter >= 75) {
+        reachedPeak = true;
+        if (userWinAfter > peakWin) peakWin = userWinAfter;
+      }
+    }
+  }
+
+  return { thrownWins, mistakes };
+}
+
+/**
+ * Rule 2: OPENINGS
+ * Group games by ECO opening name, compute average Win% at ply 24,
+ * flag when games >= 2 and avgWinAtPly24 <= 40 (10+ points below 50),
+ * and store the first non-book move and its winLoss.
+ */
+export function analyzeOpenings(games: CareerGameSummary[]): {
+  flaggedOpenings: FlaggedOpening[];
+  mistakes: TaggedMistake[];
+} {
+  const byName = new Map<string, CareerGameSummary[]>();
+  for (const g of games) {
+    const arr = byName.get(g.opening) ?? [];
+    arr.push(g);
+    byName.set(g.opening, arr);
+  }
+
+  const flaggedOpenings: FlaggedOpening[] = [];
+  const mistakes: TaggedMistake[] = [];
+
+  for (const [name, group] of byName.entries()) {
+    if (group.length < 2) continue;
+
+    const ply24Wins: number[] = [];
+    const nonBookEntries: Array<{
+      game: CareerGameSummary;
+      firstNonBook: AnalyzedMove | null;
+      taggedMove: AnalyzedMove | null;
+    }> = [];
+
+    for (const g of group) {
+      const moves = g.bundle.analyzedMoves;
+      if (moves.length > 0) {
+        const at24 = moves.find((m) => m.ply === 24) ?? moves[moves.length - 1];
+        ply24Wins.push(winChanceForSide(at24.whiteWinAfter, g.userSide));
+      }
+
+      const userMoves = moves.filter((m) => m.side === g.userSide);
+      const firstNonBook =
+        userMoves.find(
+          (m) => m.classification !== 'book' && !m.facts.some((f) => f.kind === 'book')
+        ) ?? null;
+
+      // Prefer firstNonBook when it lost meaningful Win%, otherwise largest opening mistake <= ply 24
+      const openingMoves = userMoves.filter((m) => m.ply <= 24 && m.winLoss > 0);
+      const worstOpening = [...openingMoves].sort((a, b) => b.winLoss - a.winLoss)[0] ?? null;
+      const taggedMove =
+        firstNonBook && firstNonBook.winLoss >= 5
+          ? firstNonBook
+          : worstOpening ?? firstNonBook;
+
+      nonBookEntries.push({ game: g, firstNonBook, taggedMove });
+    }
+
+    const avgWinAtPly24 = avg(ply24Wins);
+    if (avgWinAtPly24 === null || avgWinAtPly24 > 40) continue;
+
+    // Pick the most costly first non-book move in this opening as the representative proof
+    const withNonBook = nonBookEntries
+      .filter((e): e is { game: CareerGameSummary; firstNonBook: AnalyzedMove; taggedMove: AnalyzedMove | null } => e.firstNonBook !== null)
+      .sort((a, b) => b.firstNonBook.winLoss - a.firstNonBook.winLoss);
+
+    const rep = withNonBook[0] ?? null;
+
+    flaggedOpenings.push({
+      eco: group[0].eco,
+      name,
+      games: group.length,
+      avgWinAtPly24,
+      firstNonBookMove: rep
+        ? {
+            gameId: rep.game.gameId,
+            ply: rep.firstNonBook.ply,
+            moveNumber: rep.firstNonBook.moveNumber,
+            san: rep.firstNonBook.san,
+            bestMoveSan: rep.firstNonBook.bestMoveSan,
+            winLoss: round1(rep.firstNonBook.winLoss),
+          }
+        : null,
+    });
+
+    for (const entry of nonBookEntries) {
+      if (!entry.taggedMove) continue;
+      mistakes.push({
+        gameId: entry.game.gameId,
+        ply: entry.taggedMove.ply,
+        winLoss: round1(entry.taggedMove.winLoss),
+        category: 'opening',
+        san: entry.taggedMove.san,
+        bestMoveSan: entry.taggedMove.bestMoveSan,
+        moveNumber: entry.taggedMove.moveNumber,
+        headline: entry.taggedMove.headline,
+      });
+    }
+  }
+
+  return { flaggedOpenings, mistakes };
+}
+
+/**
+ * Rule 3: TACTICS
+ * User moves with winLoss > 10 classified via tactics.ts detectors into
+ * hanging / fork / missed.
+ */
+export function analyzeTacticalMistakes(games: CareerGameSummary[]): {
+  breakdown: Record<TacticalSubtype, TaggedMistake[]>;
+  mistakes: TaggedMistake[];
+} {
+  const breakdown: Record<TacticalSubtype, TaggedMistake[]> = {
+    hanging: [],
+    fork: [],
+    missed: [],
+  };
+  const mistakes: TaggedMistake[] = [];
+
+  for (const g of games) {
+    const userMoves = g.bundle.analyzedMoves.filter((m) => m.side === g.userSide);
+    for (const m of userMoves) {
+      const subtype = classifyTacticalError(m);
+      if (!subtype) continue;
+      const tagged: TaggedMistake = {
+        gameId: g.gameId,
+        ply: m.ply,
+        winLoss: round1(m.winLoss),
+        category: 'tactics',
+        tacticalSubtype: subtype,
+        san: m.san,
+        bestMoveSan: m.bestMoveSan,
+        moveNumber: m.moveNumber,
+        headline: m.headline,
+      };
+      breakdown[subtype].push(tagged);
+      mistakes.push(tagged);
+    }
+  }
+
+  return { breakdown, mistakes };
+}
+
+/**
+ * Rule 4: ENDGAMES
+ * Only count games that reached an endgame phase (via detectPhase).
+ * Compare endgame accuracy vs middlegame accuracy across those games (flag if 10+ lower),
+ * and report winning endgames (Win% >= 65 at endgame start) not converted.
+ */
+export function analyzeEndgameAudit(games: CareerGameSummary[]): {
+  audit: EndgameAudit;
+  mistakes: TaggedMistake[];
+} {
+  const middlegameLosses: number[] = [];
+  const endgameLosses: number[] = [];
+  const unconvertedWinningEndgames: EndgameAudit['unconvertedWinningEndgames'] = [];
+  const mistakes: TaggedMistake[] = [];
+  let gamesReached = 0;
+
+  for (const g of games) {
+    const moves = g.bundle.analyzedMoves;
+    const firstEndgameIdx = moves.findIndex(
+      (m) => detectPhase(m.fenBefore, m.ply) === 'endgame' || detectPhase(m.fenAfter, m.ply) === 'endgame'
+    );
+    if (firstEndgameIdx === -1) continue;
+
+    gamesReached++;
+    const userMoves = moves.filter((m) => m.side === g.userSide);
+
+    for (const m of userMoves) {
+      const phase = detectPhase(m.fenBefore, m.ply);
+      if (phase === 'middlegame') middlegameLosses.push(m.winLoss);
+      else if (phase === 'endgame') endgameLosses.push(m.winLoss);
+    }
+
+    const startMove = moves[firstEndgameIdx];
+    const startedBeforeMove = detectPhase(startMove.fenBefore, startMove.ply) === 'endgame';
+    const winAtEndgameStart = startedBeforeMove
+      ? startMove.side === g.userSide
+        ? startMove.winBefore
+        : 100 - startMove.winBefore
+      : winChanceForSide(startMove.whiteWinAfter, g.userSide);
+
+    const userEndgameMoves = userMoves.filter(
+      (m) => detectPhase(m.fenBefore, m.ply) === 'endgame'
+    );
+    const worstEndgameMove =
+      [...userEndgameMoves].sort((a, b) => b.winLoss - a.winLoss)[0] ?? null;
+
+    if (winAtEndgameStart >= 65 && g.outcome !== 'win') {
+      unconvertedWinningEndgames.push({
+        gameId: g.gameId,
+        winAtEndgameStart: round1(winAtEndgameStart),
+        outcome: g.outcome,
+        worstPly: worstEndgameMove ? worstEndgameMove.ply : null,
+        worstWinLoss: worstEndgameMove ? round1(worstEndgameMove.winLoss) : 0,
+      });
+    }
+
+    const significantEndgameMistakes = userEndgameMoves.filter((m) => m.winLoss > 10);
+    if (significantEndgameMistakes.length > 0) {
+      for (const m of significantEndgameMistakes) {
+        mistakes.push({
+          gameId: g.gameId,
+          ply: m.ply,
+          winLoss: round1(m.winLoss),
+          category: 'endgame',
+          san: m.san,
+          bestMoveSan: m.bestMoveSan,
+          moveNumber: m.moveNumber,
+          headline: m.headline,
+        });
+      }
+    } else if (winAtEndgameStart >= 65 && g.outcome !== 'win' && worstEndgameMove && worstEndgameMove.winLoss > 0) {
+      mistakes.push({
+        gameId: g.gameId,
+        ply: worstEndgameMove.ply,
+        winLoss: round1(worstEndgameMove.winLoss),
+        category: 'endgame',
+        san: worstEndgameMove.san,
+        bestMoveSan: worstEndgameMove.bestMoveSan,
+        moveNumber: worstEndgameMove.moveNumber,
+        headline: worstEndgameMove.headline,
+      });
+    }
+  }
+
+  const middlegameAccuracy = middlegameLosses.length > 0 ? aggregateAccuracy(middlegameLosses) : null;
+  const endgameAccuracy = endgameLosses.length > 0 ? aggregateAccuracy(endgameLosses) : null;
+  const accuracyDrop =
+    middlegameAccuracy !== null && endgameAccuracy !== null
+      ? round1(middlegameAccuracy - endgameAccuracy)
+      : null;
+
+  return {
+    audit: {
+      gamesReached,
+      middlegameAccuracy,
+      endgameAccuracy,
+      accuracyDrop,
+      flagged: accuracyDrop !== null && accuracyDrop >= 10,
+      unconvertedWinningEndgames,
+    },
+    mistakes,
+  };
+}
+
+/**
+ * Rules 5 & 6: RANKING & STRENGTHS
+ * Rank categories by total winLoss points lost (not frequency), output top 3 weaknesses
+ * with lowConfidence when gamesAffected < 2, and compute strength (fewest points lost).
+ */
+export function rankWeaknessesAndStrength(
+  allMistakes: TaggedMistake[],
+  totalGames: number
+): { weaknesses: WeaknessSummary[]; strength: StrengthSummary | null } {
+  const categories: MistakeCategory[] = ['thrown_win', 'opening', 'tactics', 'endgame'];
+
+  const summaries: WeaknessSummary[] = categories.map((category) => {
+    const items = allMistakes
+      .filter((m) => m.category === category)
+      .sort((a, b) => b.winLoss - a.winLoss);
+    const pointsLost = round1(items.reduce((sum, m) => sum + m.winLoss, 0));
+    const gamesAffected = new Set(items.map((m) => m.gameId)).size;
+    return {
+      category,
+      pointsLost,
+      gamesAffected,
+      totalGames,
+      topExamples: items.slice(0, 3),
+      lowConfidence: gamesAffected < 2,
+    };
+  });
+
+  const weaknesses = [...summaries]
+    .filter((s) => s.pointsLost > 0)
+    .sort((a, b) => b.pointsLost - a.pointsLost || b.gamesAffected - a.gamesAffected)
+    .slice(0, 3);
+
+  const strengthCandidate =
+    totalGames > 0
+      ? [...summaries].sort((a, b) => a.pointsLost - b.pointsLost || a.gamesAffected - b.gamesAffected)[0]
+      : null;
+
+  const strength: StrengthSummary | null = strengthCandidate
+    ? {
+        category: strengthCandidate.category,
+        pointsLost: strengthCandidate.pointsLost,
+        gamesAffected: strengthCandidate.gamesAffected,
+        totalGames,
+      }
+    : null;
+
+  return { weaknesses, strength };
+}
+
 /**
  * Aggregate all analyzed games into a fact-backed CareerReport with live proof cards.
  */
@@ -576,11 +1053,28 @@ export function buildCareerReport(
     });
   }
 
+  const thrownWinResult = detectThrownWins(games);
+  const openingResult = analyzeOpenings(games);
+  const tacticsResult = analyzeTacticalMistakes(games);
+  const endgameResult = analyzeEndgameAudit(games);
+  const taggedMistakes: TaggedMistake[] = [
+    ...thrownWinResult.mistakes,
+    ...openingResult.mistakes,
+    ...tacticsResult.mistakes,
+    ...endgameResult.mistakes,
+  ];
+  const { weaknesses, strength } = rankWeaknessesAndStrength(taggedMistakes, games.length);
+  const detailed = computeDetailedMoveStats(games);
+
   return {
     username,
     platform,
     scanMode,
     totalGames: games.length,
+    totalUserMoves: detailed.totalUserMoves,
+    moveQualityTotals: detailed.moveQualityTotals,
+    pieceErrorStats: detailed.pieceErrorStats,
+    phaseErrorStats: detailed.phaseErrorStats,
     record: {
       wins,
       losses,
@@ -611,5 +1105,12 @@ export function buildCareerReport(
     endgame,
     games,
     topFixes: topFixes.slice(0, 3),
+    taggedMistakes,
+    thrownWins: thrownWinResult.thrownWins,
+    flaggedOpenings: openingResult.flaggedOpenings,
+    tacticalBreakdown: tacticsResult.breakdown,
+    endgameAudit: endgameResult.audit,
+    weaknesses,
+    strength,
   };
 }

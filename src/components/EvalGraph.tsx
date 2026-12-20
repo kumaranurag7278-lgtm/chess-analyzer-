@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
-import type { AnalyzedMove } from '../types/chess';
+import type { AnalyzedMove, Side } from '../types/chess';
 import { CLASS_META } from '../lib/evalMath';
 
 interface EvalGraphProps {
   analyzedMoves: AnalyzedMove[];
   currentPly: number;
   startWinWhite: number;
+  reviewSide?: Side | null;
   onSelectPly: (ply: number) => void;
 }
 
@@ -13,6 +14,7 @@ export function EvalGraph({
   analyzedMoves,
   currentPly,
   startWinWhite,
+  reviewSide = null,
   onSelectPly,
 }: EvalGraphProps) {
   const width = 560;
@@ -74,27 +76,37 @@ export function EvalGraph({
         />
         <path d={linePath} fill="none" stroke="#81b64c" strokeWidth="1.8" />
 
-        {/* Highlight critical blunders / mistakes / brilliancies */}
+        {/* Highlight brilliant, great, mistake, and blunder moves */}
         {analyzedMoves.map((m) => {
+          if (reviewSide && m.side !== reviewSide) return null;
           if (
-            m.classification !== 'blunder' &&
             m.classification !== 'brilliant' &&
-            m.classification !== 'mistake'
+            m.classification !== 'great' &&
+            m.classification !== 'mistake' &&
+            m.classification !== 'blunder'
           ) {
             return null;
           }
           const pt = points[m.ply];
           if (!pt) return null;
+          const meta = CLASS_META[m.classification];
           return (
             <circle
               key={m.ply}
               cx={pt.x}
               cy={pt.y}
-              r={m.classification === 'blunder' || m.classification === 'brilliant' ? 3.4 : 2.5}
-              fill={CLASS_META[m.classification].color}
+              r={m.classification === 'blunder' || m.classification === 'brilliant' ? 3.8 : 3.1}
+              fill={meta.color}
               stroke="#0b0f17"
-              strokeWidth="1"
-            />
+              strokeWidth="1.2"
+              style={{ cursor: 'pointer' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectPly(m.ply);
+              }}
+            >
+              <title>{`Move ${m.moveNumber}: ${m.san} (${meta.label})`}</title>
+            </circle>
           );
         })}
 

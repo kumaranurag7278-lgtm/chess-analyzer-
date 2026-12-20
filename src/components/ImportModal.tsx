@@ -7,7 +7,6 @@ import {
   fetchLichessGames,
   parsePgnToGame,
 } from '../lib/importers';
-import { SAMPLE_GAMES } from '../data/sampleGames';
 
 interface ImportModalProps {
   open: boolean;
@@ -17,7 +16,7 @@ interface ImportModalProps {
   onLoadGame: (game: LoadedGame, orientation?: Side) => void;
 }
 
-type ImportTab = 'pgn' | 'chesscom' | 'lichess' | 'samples';
+type ImportTab = 'pgn' | 'chesscom' | 'lichess';
 
 export function ImportModal({
   open,
@@ -27,11 +26,19 @@ export function ImportModal({
   onLoadGame,
 }: ImportModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [tab, setTab] = useState<ImportTab>('pgn');
+  const [tab, setTab] = useState<ImportTab>(
+    autoFetchAccount && account ? account.platform : 'pgn'
+  );
   const [pgnText, setPgnText] = useState('');
-  const [chessComUser, setChessComUser] = useState('');
-  const [lichessUser, setLichessUser] = useState('');
-  const [searchedUser, setSearchedUser] = useState('');
+  const [chessComUser, setChessComUser] = useState(
+    account?.platform === 'chesscom' ? account.username : ''
+  );
+  const [lichessUser, setLichessUser] = useState(
+    account?.platform === 'lichess' ? account.username : ''
+  );
+  const [searchedUser, setSearchedUser] = useState(
+    autoFetchAccount && account ? account.username.trim().toLowerCase() : ''
+  );
   const [remoteGames, setRemoteGames] = useState<RemoteGameSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,30 +47,38 @@ export function ImportModal({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
-      setError(null);
-      if (account) {
-        if (account.platform === 'chesscom') setChessComUser(account.username);
-        else setLichessUser(account.username);
-        if (autoFetchAccount) {
-          setTab(account.platform);
-          setSearchedUser(account.username.trim().toLowerCase());
-          setRemoteGames([]);
-          setLoading(true);
-          const fetcher =
-            account.platform === 'chesscom' ? fetchChessComGames : fetchLichessGames;
-          fetcher(account.username, 15)
-            .then((list) => setRemoteGames(list))
-            .catch((err) =>
-              setError(err instanceof Error ? err.message : 'Could not fetch games.')
-            )
-            .finally(() => setLoading(false));
-        }
-      }
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open, account, autoFetchAccount]);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !autoFetchAccount || !account) return;
+    let cancelled = false;
+    const fetcher = account.platform === 'chesscom' ? fetchChessComGames : fetchLichessGames;
+    void Promise.resolve()
+      .then(() => {
+        if (cancelled) return;
+        setLoading(true);
+        setError(null);
+        return fetcher(account.username, 15);
+      })
+      .then((list) => {
+        if (!cancelled && list) setRemoteGames(list);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Could not fetch games.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, autoFetchAccount, account]);
 
   // Light-dismiss fallback for browsers without closedby support (Safari)
   useEffect(() => {
@@ -169,12 +184,6 @@ export function ImportModal({
     }
   };
 
-  const handlePickSample = (pgn: string) => {
-    const loaded = parsePgnToGame(pgn, 'sample');
-    onLoadGame(loaded);
-    onClose();
-  };
-
   return (
     <dialog
       ref={dialogRef}
@@ -198,7 +207,6 @@ export function ImportModal({
               ['pgn', 'Paste PGN / URL'],
               ['chesscom', 'Chess.com'],
               ['lichess', 'Lichess'],
-              ['samples', 'Samples'],
             ] as Array<[ImportTab, string]>
           ).map(([id, label]) => (
             <button
@@ -261,7 +269,6 @@ export function ImportModal({
                 Fetch
               </button>
             </form>
-            <span className="hint-text">Uses Chess.com’s free public API—no login required.</span>
             {renderRemoteList(remoteGames, searchedUser, handlePickRemote)}
           </>
         )}
@@ -282,28 +289,8 @@ export function ImportModal({
                 Fetch
               </button>
             </form>
-            <span className="hint-text">Uses Lichess’s free public API—no login required.</span>
             {renderRemoteList(remoteGames, searchedUser, handlePickRemote)}
           </>
-        )}
-
-        {tab === 'samples' && (
-          <div className="remote-list">
-            {SAMPLE_GAMES.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className="remote-item"
-                onClick={() => handlePickSample(s.pgn)}
-              >
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{s.title}</div>
-                  <div className="hint-text">{s.subtitle}</div>
-                </div>
-                <span className="btn btn-sm">Load</span>
-              </button>
-            ))}
-          </div>
         )}
       </div>
     </dialog>

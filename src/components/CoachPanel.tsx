@@ -1,19 +1,26 @@
 import {
   ArrowRight,
   ChevronRight,
+  Cpu,
+  Eye,
+  EyeOff,
   Lightbulb,
+  MessageSquare,
   RotateCcw,
-  Sparkles,
   Target,
   Undo2,
 } from 'lucide-react';
-import type { AnalyzedMove } from '../types/chess';
+import type { AnalyzedMove, Side } from '../types/chess';
 import { CLASS_META, formatEval } from '../lib/evalMath';
+import { MoveBadge } from './MoveBadge';
 
 interface CoachPanelProps {
   move: AnalyzedMove | null;
+  reviewSide?: Side | null;
   hasAnalysis: boolean;
   isAnalyzing: boolean;
+  showArrows: boolean;
+  onToggleArrows: () => void;
   onStartAnalyze: () => void;
   onJumpNextKeyMoment: () => void;
   hasNextKeyMoment: boolean;
@@ -53,8 +60,11 @@ const VERDICT_PHRASE: Record<AnalyzedMove['classification'], string> = {
 
 export function CoachPanel({
   move,
+  reviewSide = null,
   hasAnalysis,
   isAnalyzing,
+  showArrows,
+  onToggleArrows,
   onStartAnalyze,
   onJumpNextKeyMoment,
   hasNextKeyMoment,
@@ -93,7 +103,7 @@ export function CoachPanel({
           simple coach explanations.
         </p>
         <button type="button" className="btn btn-primary" onClick={onStartAnalyze}>
-          <Sparkles size={15} />
+          <Cpu size={15} strokeWidth={1.75} />
           Start Game Review
         </button>
       </div>
@@ -187,6 +197,50 @@ export function CoachPanel({
     );
   }
 
+  if (move && reviewSide && move.side !== reviewSide) {
+    const oppSideName = move.side === 'w' ? 'White' : 'Black';
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="coach-verdict-header">
+          <div className="coach-verdict-body">
+            <div className="coach-verdict-row">
+              <h2 className="coach-verdict-large" style={{ color: 'var(--text)' }}>
+                Opponent played{' '}
+                <span style={{ fontFamily: 'var(--font-mono)' }}>{move.san}</span>
+              </h2>
+              <span className="eval-pill">
+                {formatEval(move.cpWhiteAfter, move.mateWhiteAfter, move.whiteWinAfter)}
+              </span>
+            </div>
+            <div className="coach-speech-meta">
+              <span>
+                Move {move.moveNumber} ({oppSideName}) · {move.phase}
+                {move.eco ? ` · ${move.eco}` : ''}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <p className="coach-explanation-text">
+          Only your moves are reviewed in account games. Step forward to inspect your reply and best move.
+        </p>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+          {hasNextKeyMoment && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onJumpNextKeyMoment}>
+              Next Key Move
+              <ArrowRight size={14} />
+            </button>
+          )}
+          <button type="button" className="btn btn-sm" onClick={onStartRetry}>
+            <RotateCcw size={14} />
+            Retry Mistakes
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const meta = CLASS_META[move.classification];
   const sideName = move.side === 'w' ? 'White' : 'Black';
   const showRefutationLine =
@@ -222,139 +276,155 @@ export function CoachPanel({
         </div>
       )}
 
-      {/* Chess.com-style Coach Avatar + Speech Bubble */}
-      <div className="coach-bubble-layout">
-        <div
-          className="coach-avatar"
-          style={{ backgroundColor: meta.color }}
-          title={meta.label}
-          aria-hidden="true"
-        >
-          {meta.symbol === '·' ? '✓' : meta.symbol}
-        </div>
-
-        <div className="coach-speech">
+      {/* Verdict Headline + Badge */}
+      <div className="coach-verdict-header">
+        <MoveBadge
+          classification={move.classification}
+          size="lg"
+          title={`${move.san} — ${meta.label}`}
+        />
+        <div className="coach-verdict-body">
           <div className="coach-verdict-row">
-            <span className="coach-verdict-title" style={{ color: '#262421' }}>
-              <span style={{ color: meta.color, fontFamily: 'var(--font-mono)' }}>{move.san}</span>
+            <h2
+              className="coach-verdict-large"
+              style={{ color: meta.color }}
+            >
+              <span style={{ fontFamily: 'var(--font-mono)' }}>{move.san}</span>{' '}
               <span>{VERDICT_PHRASE[move.classification]}</span>
-            </span>
-            <span className="eval-pill light">
+            </h2>
+            <span className="eval-pill">
               {formatEval(move.cpWhiteAfter, move.mateWhiteAfter, move.whiteWinAfter)}
             </span>
           </div>
-          <p className="coach-speech-copy">{move.explanation}</p>
           <div className="coach-speech-meta">
-            <span style={{ textTransform: 'capitalize' }}>
-              {move.phase}
+            <span>
+              Move {move.moveNumber} ({sideName}) · {move.phase}
               {move.eco ? ` · ${move.eco}` : ''}
             </span>
-            <span>{move.headline}</span>
           </div>
         </div>
       </div>
 
-      {/* Played vs Best Move comparison */}
-      <div className="coach-compare">
-        <div className="compare-box">
+      {/* Short Plain Explanation */}
+      <p className="coach-explanation-text">{move.explanation}</p>
+
+      {/* Best Move + Arrow Toggle */}
+      <div className="coach-best-row">
+        <div>
           <div className="compare-label">
-            {sideName} played ({move.moveNumber}
-            {move.side === 'w' ? '.' : '...'})
+            {move.bestMoveSan === move.san ? 'Engine Top Choice' : 'Best move'}
           </div>
-          <div
-            className="compare-move"
-            style={{
-              color: move.classification === 'blunder' ? '#ef4444' : meta.color,
-            }}
-          >
-            {move.san}
-          </div>
-        </div>
-        <div className="compare-box">
-          <div className="compare-label">
-            {move.bestMoveSan === move.san ? 'Engine Top Choice' : 'Best Move'}
-          </div>
-          <div className="compare-move" style={{ color: '#81b64c' }}>
+          <div className="compare-move" style={{ color: 'var(--class-best)' }}>
             {move.bestMoveSan ?? move.san}
           </div>
         </div>
-      </div>
-
-      {/* Why Best Move Was Better */}
-      {move.betterExplanation && (
-        <div className="better-box">
-          <strong style={{ color: '#9ed367' }}>Why {move.bestMoveSan} was better: </strong>
-          {move.betterExplanation.replace(/^[^\s]+ was better:?\s*/i, '')}
-        </div>
-      )}
-
-      {/* Optional AI Deep Dive */}
-      {move.aiExplanation && (
-        <div className="ai-box">
-          <div style={{ fontSize: '0.7rem', fontWeight: 700, marginBottom: 4, color: '#d8b4fe' }}>
-            AI COACH
-          </div>
-          {move.aiExplanation}
-        </div>
-      )}
-
-      {hasGeminiKey && !move.aiExplanation && (
         <button
           type="button"
-          className="btn btn-sm"
-          onClick={() => onAskAiForMove(move)}
-          disabled={aiLoading}
+          className={`btn btn-sm ${showArrows ? 'btn-active' : ''}`}
+          onClick={onToggleArrows}
+          aria-pressed={showArrows}
         >
-          <Sparkles size={14} color="#c084fc" />
-          {aiLoading ? 'Asking AI Coach…' : 'Explain Simpler with AI Coach'}
+          {showArrows ? <Eye size={14} /> : <EyeOff size={14} />}
+          {showArrows ? 'Hide arrows' : 'Show arrows'}
         </button>
-      )}
-      {aiError && <div className="error-banner">{aiError}</div>}
+      </div>
 
-      {/* Interactive Refutation Line */}
-      {showRefutationLine && (
-        <div className="line-box">
-          <div className="line-title" style={{ color: '#ff9c91' }}>
-            Opponent’s Refutation (click moves to step through)
-          </div>
-          <div className="line-chips">
-            {move.refutationLineSan.slice(0, 6).map((san, idx) => (
-              <button
-                key={`${san}-${idx}`}
-                type="button"
-                className={`line-chip ${
-                  previewLineKind === 'refutation' && previewStep === idx ? 'active' : ''
-                }`}
-                onClick={() => onPreviewMove('refutation', idx)}
-              >
-                {san}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Collapsible Secondary Details (why better, follow-up lines, facts, AI coach) */}
+      {(move.betterExplanation ||
+        showRefutationLine ||
+        (move.bestLineSan.length > 0 && move.bestMoveSan !== move.san) ||
+        move.facts.length > 0 ||
+        hasGeminiKey ||
+        move.aiExplanation) && (
+        <details className="coach-details">
+          <summary className="coach-details-summary">
+            Details &amp; follow-up lines
+          </summary>
+          <div className="coach-details-body">
+            {move.betterExplanation && (
+              <div className="better-box">
+                <strong>Why {move.bestMoveSan} was better: </strong>
+                {move.betterExplanation.replace(/^[^\s]+ was better:?\s*/i, '')}
+              </div>
+            )}
 
-      {/* Interactive Best Line */}
-      {move.bestLineSan.length > 0 && move.bestMoveSan !== move.san && (
-        <div className="line-box">
-          <div className="line-title" style={{ color: '#9ed367' }}>
-            Best Follow-up (click moves to step through)
-          </div>
-          <div className="line-chips">
-            {move.bestLineSan.slice(0, 6).map((san, idx) => (
+            {move.facts.length > 0 && (
+              <div className="facts-list">
+                {move.facts.map((f, idx) => (
+                  <div key={`${f.kind}-${idx}`} className="fact-item">
+                    <strong>{f.label}:</strong> {f.detail}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {showRefutationLine && (
+              <div className="line-box">
+                <div className="line-title" style={{ color: '#FCA5A5' }}>
+                  Opponent’s refutation
+                </div>
+                <div className="line-chips">
+                  {move.refutationLineSan.slice(0, 6).map((san, idx) => (
+                    <button
+                      key={`${san}-${idx}`}
+                      type="button"
+                      className={`line-chip ${
+                        previewLineKind === 'refutation' && previewStep === idx ? 'active' : ''
+                      }`}
+                      onClick={() => onPreviewMove('refutation', idx)}
+                    >
+                      {san}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {move.bestLineSan.length > 0 && move.bestMoveSan !== move.san && (
+              <div className="line-box">
+                <div className="line-title" style={{ color: 'var(--class-best)' }}>
+                  Best follow-up
+                </div>
+                <div className="line-chips">
+                  {move.bestLineSan.slice(0, 6).map((san, idx) => (
+                    <button
+                      key={`${san}-${idx}`}
+                      type="button"
+                      className={`line-chip ${
+                        previewLineKind === 'best' && previewStep === idx ? 'active' : ''
+                      }`}
+                      onClick={() => onPreviewMove('best', idx)}
+                    >
+                      {san}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {move.aiExplanation && (
+              <div className="ai-box">
+                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, marginBottom: 4 }}>
+                  AI Coach
+                </div>
+                {move.aiExplanation}
+              </div>
+            )}
+
+            {hasGeminiKey && !move.aiExplanation && (
               <button
-                key={`${san}-${idx}`}
                 type="button"
-                className={`line-chip ${
-                  previewLineKind === 'best' && previewStep === idx ? 'active' : ''
-                }`}
-                onClick={() => onPreviewMove('best', idx)}
+                className="btn btn-sm"
+                onClick={() => onAskAiForMove(move)}
+                disabled={aiLoading}
               >
-                {san}
+                <MessageSquare size={14} strokeWidth={1.75} />
+                {aiLoading ? 'Asking AI Coach…' : 'Explain simpler with AI Coach'}
               </button>
-            ))}
+            )}
+            {aiError && <div className="error-banner">{aiError}</div>}
           </div>
-        </div>
+        </details>
       )}
 
       {/* Action Buttons */}

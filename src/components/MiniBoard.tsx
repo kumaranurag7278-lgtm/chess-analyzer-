@@ -1,4 +1,4 @@
-import { createElement, useMemo } from 'react';
+import { createElement, useId, useMemo } from 'react';
 import { Chess } from 'chess.js';
 import type { MoveClass, Side } from '../types/chess';
 import { CLASS_META } from '../lib/evalMath';
@@ -120,7 +120,7 @@ export function MiniBoard({
 
   const badgePos = lastMove ? sqToTopRight(lastMove[1], orientation) : null;
   const badgeMeta = classification ? CLASS_META[classification] : null;
-  const markerPrefix = useMemo(() => `mb-${Math.random().toString(36).slice(2, 8)}`, []);
+  const markerPrefix = useId();
 
   return (
     <div

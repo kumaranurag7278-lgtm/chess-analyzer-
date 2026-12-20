@@ -12,24 +12,10 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { AnalyzedGameBundle, AnalyzedMove, CareerGameSummary, CareerReport } from '../types/chess';
+import type { AnalyzedGameBundle, AnalyzedMove, CareerReport } from '../types/chess';
 import { CLASS_META, formatEval } from '../lib/evalMath';
+import { buildMistakeReelClips } from '../lib/reelUtils';
 import { ChessBoardView } from './ChessBoardView';
-
-export interface ReelClip {
-  id: string;
-  gameId: string;
-  bundle: AnalyzedGameBundle;
-  gameIndex: number;
-  opponent: string;
-  opponentElo?: string;
-  outcome: 'win' | 'loss' | 'draw';
-  opening: string;
-  userSide: 'w' | 'b';
-  move: AnalyzedMove;
-  beatPunishText: string;
-  beatFixText: string;
-}
 
 type Beat = 0 | 1 | 2; // 0 = Your Mistake, 1 = Punishment, 2 = The Fix
 
@@ -40,59 +26,6 @@ interface WalkthroughReelProps {
   onExit: () => void;
   onOpenFullGame: (bundle: AnalyzedGameBundle, ply: number, userSide: 'w' | 'b') => void;
   onRetryClip: (bundle: AnalyzedGameBundle, ply: number, userSide: 'w' | 'b') => void;
-}
-
-/**
- * Extract ONLY the biggest mistakes & blunders across all scanned games,
- * ordered by game number (or biggest impact) for a punchy guided video walkthrough.
- */
-export function buildMistakeReelClips(games: CareerGameSummary[], maxClips = 12): ReelClip[] {
-  const candidates: ReelClip[] = [];
-
-  games.forEach((g, idx) => {
-    const userBigMistakes = g.bundle.analyzedMoves
-      .filter(
-        (m) =>
-          m.side === g.userSide &&
-          (m.classification === 'blunder' || m.classification === 'mistake')
-      )
-      .sort((a, b) => b.winLoss - a.winLoss)
-      .slice(0, 2); // Top 2 biggest mistakes per game — keeps the reel tight & high-impact!
-
-    for (const m of userBigMistakes) {
-      const oppName = g.userSide === 'w' ? 'Black' : 'White';
-      const punishMoves = m.refutationLineSan.slice(0, 2).join(' then ');
-      const beatPunishText = punishMoves
-        ? `Watch how ${oppName} punishes it with ${punishMoves}.`
-        : `${oppName} immediately takes over the game.`;
-      const beatFixText = m.betterExplanation
-        ? `Instead, play ${m.betterExplanation}`
-        : m.bestMoveSan
-        ? `Instead, ${m.bestMoveSan} keeps you safe and in control.`
-        : `Taking a moment to check threats saves this position.`;
-
-      candidates.push({
-        id: `${g.gameId}-${m.ply}`,
-        gameId: g.gameId,
-        bundle: g.bundle,
-        gameIndex: idx + 1,
-        opponent: g.opponent,
-        opponentElo: g.opponentElo,
-        outcome: g.outcome,
-        opening: g.opening,
-        userSide: g.userSide,
-        move: m,
-        beatPunishText,
-        beatFixText,
-      });
-    }
-  });
-
-  // Sort by biggest game impact first, capped at maxClips so the reel watches smoothly in ~2 mins
-  return candidates
-    .sort((a, b) => b.move.winLoss - a.move.winLoss)
-    .slice(0, maxClips)
-    .sort((a, b) => a.gameIndex - b.gameIndex || a.move.ply - b.move.ply);
 }
 
 const BEAT_DURATION_MS: Record<Beat, number> = {
@@ -117,7 +50,7 @@ export function WalkthroughReel({
   const [voiceOn, setVoiceOn] = useState(false);
   const [beatProgress, setBeatProgress] = useState(0);
   const rafRef = useRef<number | null>(null);
-  const beatStartRef = useRef<number>(Date.now());
+  const beatStartRef = useRef<number>(0);
 
   const clip = clips[clipIdx] ?? null;
 
@@ -168,6 +101,7 @@ export function WalkthroughReel({
 
   const advance = useCallback(() => {
     if (clips.length === 0) return;
+    setBeatProgress(0);
     if (beat < 2) {
       setBeat((b) => (b + 1) as Beat);
     } else if (clipIdx + 1 < clips.length) {
@@ -189,7 +123,6 @@ export function WalkthroughReel({
 
     const duration = BEAT_DURATION_MS[beat];
     beatStartRef.current = Date.now();
-    setBeatProgress(0);
 
     const tick = () => {
       const elapsed = Date.now() - beatStartRef.current;

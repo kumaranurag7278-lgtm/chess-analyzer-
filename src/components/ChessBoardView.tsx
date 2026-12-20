@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { AnalyzedMove, BoardTheme, Side } from '../types/chess';
 import { CLASS_META, formatEval } from '../lib/evalMath';
+import { MoveBadge } from './MoveBadge';
 
 import 'chessground/assets/chessground.base.css';
 import 'chessground/assets/chessground.cburnett.css';
@@ -74,6 +75,17 @@ function getSquarePercent(sq: string, orientation: Side): { left: string; top: s
   return {
     left: `${left}%`,
     top: `${top}%`,
+  };
+}
+
+function getSquareBox(sq: string, orientation: Side): { left: string; top: string } {
+  const f = FILES.indexOf(sq[0]);
+  const r = parseInt(sq[1], 10) - 1;
+  const col = orientation === 'w' ? f : 7 - f;
+  const row = orientation === 'w' ? 7 - r : r;
+  return {
+    left: `${col * 12.5}%`,
+    top: `${row * 12.5}%`,
   };
 }
 
@@ -134,7 +146,9 @@ export function ChessBoardView({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
   const onUserMoveRef = useRef(onUserMove);
-  onUserMoveRef.current = onUserMove;
+  useEffect(() => {
+    onUserMoveRef.current = onUserMove;
+  }, [onUserMove]);
 
   const turnColor = useMemo<'white' | 'black'>(() => {
     return fen.split(' ')[1] === 'b' ? 'black' : 'white';
@@ -255,7 +269,12 @@ export function ChessBoardView({
   const clampedWhite = Math.max(4, Math.min(96, whiteWinPercent));
   const whiteWinning = whiteWinPercent >= 50;
   const badgePos = badgeSquare ? getSquarePercent(badgeSquare, orientation) : null;
+  const badgeBox = badgeSquare ? getSquareBox(badgeSquare, orientation) : null;
   const badgeMeta = badgeMove ? CLASS_META[badgeMove.classification] : null;
+  const isAnimatedBadge =
+    badgeMove?.classification === 'brilliant' ||
+    badgeMove?.classification === 'great' ||
+    badgeMove?.classification === 'best';
 
   return (
     <div className="board-column">
@@ -296,17 +315,31 @@ export function ChessBoardView({
             }`}
           >
             <div ref={hostRef} className="cg-host" />
+            {badgeBox && badgeMeta && badgeMove && (
+              <div
+                className="square-tint"
+                style={{
+                  left: badgeBox.left,
+                  top: badgeBox.top,
+                  backgroundColor: badgeMeta.bg,
+                }}
+                aria-hidden="true"
+              />
+            )}
             {badgePos && badgeMeta && badgeMove && (
               <div
-                className="square-badge"
+                key={`${badgeMove.ply}-${badgeMove.classification}`}
+                className={`square-badge${isAnimatedBadge ? ' badge-pop' : ''}`}
                 style={{
                   left: badgePos.left,
                   top: badgePos.top,
-                  backgroundColor: badgeMeta.color,
                 }}
-                title={`${badgeMove.san} — ${badgeMeta.label}`}
               >
-                {badgeMeta.symbol === '·' ? '✓' : badgeMeta.symbol}
+                <MoveBadge
+                  classification={badgeMove.classification}
+                  size={26}
+                  title={`${badgeMove.san} — ${badgeMeta.label}`}
+                />
               </div>
             )}
           </div>

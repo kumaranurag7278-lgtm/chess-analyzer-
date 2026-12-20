@@ -1170,3 +1170,56 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
     },
   };
 }
+
+/**
+ * Classify a tactical error on a user move with winLoss > 10 using the board
+ * detectors (`findHangingPieces`) and tactical facts from `tactics.ts`:
+ *  - 'hanging': leaves a piece worth >= 3 hanging
+ *  - 'fork': allows a fork
+ *  - 'missed': misses a forced mate or a free piece for the user
+ */
+export function classifyTacticalError(move: AnalyzedMove): 'hanging' | 'fork' | 'missed' | null {
+  if (move.winLoss <= 10) return null;
+
+  // (a) Leaves a piece worth 3+ hanging
+  try {
+    const chessAfter = new Chess(move.fenAfter);
+    const hanging = findHangingPieces(chessAfter, move.side);
+    if (hanging.some((h) => PIECE_VALUE[h.type] >= 3)) {
+      return 'hanging';
+    }
+  } catch {
+    // Ignore invalid FENs in minimal test fixtures and fall back to facts
+  }
+  if (move.facts.some((f) => f.kind === 'hanging' && !/\bpawn\b/i.test(f.label))) {
+    return 'hanging';
+  }
+
+  // (b) Allows a fork
+  if (move.facts.some((f) => f.kind === 'fork')) {
+    return 'fork';
+  }
+
+  // (c) Misses a forced mate or a free piece for the user
+  if (move.facts.some((f) => f.kind === 'mate' && /missed/i.test(f.label))) {
+    return 'missed';
+  }
+  if (move.bestFacts.some((f) => f.kind === 'mate' || f.kind === 'material_gain')) {
+    return 'missed';
+  }
+  try {
+    if (move.bestMoveUci && move.bestMoveUci.length >= 4) {
+      const chessBefore = new Chess(move.fenBefore);
+      const opponent: Side = move.side === 'w' ? 'b' : 'w';
+      const oppHanging = findHangingPieces(chessBefore, opponent);
+      const bestTo = move.bestMoveUci.slice(2, 4);
+      if (oppHanging.some((h) => h.square === bestTo && h.undefended && PIECE_VALUE[h.type] >= 1)) {
+        return 'missed';
+      }
+    }
+  } catch {
+    // Ignore invalid FENs
+  }
+
+  return null;
+}

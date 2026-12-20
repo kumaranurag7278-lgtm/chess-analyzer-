@@ -119,37 +119,50 @@ export async function generateAiCareerSummary(
   model: string,
   report: CareerReport
 ): Promise<string> {
-  const patternSummary = report.patterns
-    .slice(0, 4)
-    .map(
-      (p) =>
-        `- ${p.title}: ${p.totalCount}x across ${p.gameCount} games (worst example: Move ${p.proofs[0]?.moveNumber} ${p.proofs[0]?.san} vs ${p.proofs[0]?.opponent}; fix: ${p.proofs[0]?.bestMoveSan})`
-    )
+  const gameLookup = new Map(report.games.map((g) => [g.gameId, g]));
+
+  const weaknessSummary = report.weaknesses
+    .map((w, idx) => {
+      const ex = w.topExamples[0];
+      const opp = ex ? gameLookup.get(ex.gameId)?.opponent ?? ex.gameId : 'N/A';
+      const exText = ex
+        ? `Top proof: vs ${opp}, Move ${ex.moveNumber ?? Math.ceil(ex.ply / 2)} ${ex.san ?? ''} (-${ex.winLoss.toFixed(1)}% Win%, best: ${ex.bestMoveSan ?? 'N/A'})`
+        : 'No proof move';
+      return `${idx + 1}. ${w.category}: ${w.pointsLost.toFixed(1)} Win% pts lost in ${w.gamesAffected}/${w.totalGames} games${w.lowConfidence ? ' [low confidence]' : ''}. ${exText}`;
+    })
     .join('\n');
 
-  const openingSummary = report.openings
-    .slice(0, 4)
-    .map((o) => `- ${o.name}: ${o.wins}W-${o.losses}L-${o.draws}D, avg ${o.avgAccuracy}%`)
+  const openingSummary = report.flaggedOpenings
+    .map(
+      (o) =>
+        `- ${o.name} (${o.eco}): ${o.games} games, avg ${o.avgWinAtPly24}% Win% at ply 24` +
+        (o.firstNonBookMove
+          ? ` (left book: Move ${o.firstNonBookMove.moveNumber} ${o.firstNonBookMove.san}, -${o.firstNonBookMove.winLoss}% Win%)`
+          : '')
+    )
     .join('\n');
 
   const prompt = `You are a friendly, direct chess coach reviewing a player's last ${report.totalGames} games.
 
 CRITICAL RULES:
-- Use ONLY the facts provided below. Never invent moves or games.
-- Keep it super simple, conversational, and practical (5-6 sentences max, no markdown headers).
-- Mention their biggest strength, their #1 recurring leak with an exact opponent/move example, and what single habit will help them rank up fastest.
+- Use ONLY the computed numbers and proof moves provided below.
+- Do NOT invent any moves, openings, games, or statistics.
+- Keep it simple, conversational, and practical (5-6 sentences max, no markdown headers).
+- Mention their strength, their #1 weakness with an exact proof move from below, and one concrete next step.
 
 Player: ${report.username} (${report.platform})
+Games analyzed: ${report.totalGames}
 Record: ${report.record.wins}W-${report.record.losses}L-${report.record.draws}D | Avg Accuracy: ${report.avgAccuracy}%
-White avg: ${report.record.white.avgAccuracy ?? '-'}% | Black avg: ${report.record.black.avgAccuracy ?? '-'}%
-Phase Accuracy: Opening ${report.phaseAccuracy.opening ?? '-'}%, Middlegame ${report.phaseAccuracy.middlegame ?? '-'}%, Endgame ${report.phaseAccuracy.endgame ?? '-'}%
-Threw away winning games: ${report.threwAwayCount}
+Thrown wins (>=75% Win% peak, non-win): ${report.thrownWins.length}
+Tactics breakdown: ${report.tacticalBreakdown.hanging.length} hanging, ${report.tacticalBreakdown.fork.length} forks, ${report.tacticalBreakdown.missed.length} missed shots
+Endgame audit: ${report.endgameAudit.gamesReached} endgames reached, middlegame acc ${report.endgameAudit.middlegameAccuracy ?? 'N/A'}%, endgame acc ${report.endgameAudit.endgameAccuracy ?? 'N/A'}%, unconverted winning endgames: ${report.endgameAudit.unconvertedWinningEndgames.length}
+Strength (fewest pts lost): ${report.strength ? `${report.strength.category} (${report.strength.pointsLost.toFixed(1)} Win% pts lost)` : 'N/A'}
 
-Recurring patterns:
-${patternSummary || 'Very few recurring errors.'}
+Top weaknesses (ranked by Win% points lost):
+${weaknessSummary || 'None flagged.'}
 
-Openings:
-${openingSummary || 'Mixed openings.'}`;
+Flagged openings:
+${openingSummary || 'None flagged.'}`;
 
   return callGemini(apiKey, model, prompt);
 }
