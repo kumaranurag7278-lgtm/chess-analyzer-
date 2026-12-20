@@ -182,3 +182,139 @@ export interface AppSettings {
   geminiApiKey: string;
   geminiModel: string;
 }
+
+export type CareerScanMode = 'fast' | 'deep_hybrid';
+
+export interface AnalyzedGameBundle {
+  gameId: string;
+  game: LoadedGame;
+  startEval: PositionAnalysis;
+  analyzedMoves: AnalyzedMove[];
+  report: GameReport;
+  scanMode: CareerScanMode;
+  analyzedAt: number;
+}
+
+export interface CareerProofCard {
+  gameId: string;
+  gameTitle: string;
+  opponent: string;
+  opponentElo?: string;
+  date: string;
+  outcome: 'win' | 'loss' | 'draw';
+  userSide: Side;
+  ply: number;
+  moveNumber: number;
+  san: string;
+  bestMoveSan: string | null;
+  bestMoveUci: string | null;
+  refutationFirstUci: string | null;
+  from: string;
+  to: string;
+  fenBefore: string;
+  fenAfter: string;
+  classification: MoveClass;
+  headline: string;
+  explanation: string;
+  fixText: string;
+  winLoss: number;
+  deepVerified: boolean;
+  patternKind: 'hanging' | 'fork' | 'material' | 'mate' | 'opening' | 'endgame' | 'general';
+}
+
+export interface CareerPattern {
+  kind: CareerProofCard['patternKind'];
+  title: string;
+  summary: string;
+  totalCount: number;
+  gameCount: number;
+  severity: 'high' | 'medium' | 'low';
+  proofs: CareerProofCard[];
+}
+
+export interface CareerOpeningStat {
+  key: string;
+  eco: string;
+  name: string;
+  games: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  winRate: number;
+  avgAccuracy: number;
+  worstGameId: string;
+  worstProof: CareerProofCard | null;
+}
+
+export interface CareerEndgameStat {
+  gamesReached: number;
+  winningReached: number;
+  converted: number;
+  conversionRate: number | null;
+  avgAccuracy: number | null;
+  worstProof: CareerProofCard | null;
+}
+
+export interface CareerGameSummary {
+  gameId: string;
+  source: 'chesscom' | 'lichess';
+  url?: string;
+  date: string;
+  timeControl?: string;
+  userSide: Side;
+  opponent: string;
+  opponentElo?: string;
+  userElo?: string;
+  result: string;
+  outcome: 'win' | 'loss' | 'draw';
+  opening: string;
+  eco: string;
+  accuracy: number;
+  blunders: number;
+  mistakes: number;
+  inaccuracies: number;
+  threwAwayWin: boolean;
+  decidingProof: CareerProofCard | null;
+  cached: boolean;
+  deepVerified: boolean;
+  bundle: AnalyzedGameBundle;
+}
+
+export interface CareerFixTip {
+  priority: 1 | 2 | 3;
+  title: string;
+  reason: string;
+  action: string;
+  patternKind?: CareerProofCard['patternKind'];
+  targetGameId?: string;
+  targetPly?: number;
+}
+
+export interface CareerReport {
+  username: string;
+  platform: 'chesscom' | 'lichess';
+  scanMode: CareerScanMode;
+  totalGames: number;
+  record: {
+    wins: number;
+    losses: number;
+    draws: number;
+    white: { wins: number; losses: number; draws: number; avgAccuracy: number | null };
+    black: { wins: number; losses: number; draws: number; avgAccuracy: number | null };
+  };
+  avgAccuracy: number;
+  phaseAccuracy: {
+    opening: number | null;
+    middlegame: number | null;
+    endgame: number | null;
+  };
+  blunderBuckets: Array<{ label: string; range: string; count: number }>;
+  threwAwayCount: number;
+  patterns: CareerPattern[];
+  openings: CareerOpeningStat[];
+  endgame: CareerEndgameStat;
+  games: CareerGameSummary[];
+  topFixes: CareerFixTip[];
+  aiSummary?: string;
+}
+

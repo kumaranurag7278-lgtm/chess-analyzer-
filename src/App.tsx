@@ -13,22 +13,36 @@ import {
   Settings,
   Sparkles,
   Square as StopIcon,
+  TrendingUp,
 } from 'lucide-react';
 import type {
+  AnalyzedGameBundle,
   AnalyzedMove,
   AppSettings,
+  CareerGameSummary,
+  CareerReport,
+  CareerScanMode,
   GameReport,
   LoadedGame,
   PositionAnalysis,
+  RemoteGameSummary,
   Side,
 } from './types/chess';
 import { SAMPLE_GAMES } from './data/sampleGames';
 import { findDeepestOpening, matchOpeningAtPly } from './data/openings';
-import { parsePgnToGame } from './lib/importers';
+import { fetchChessComGames, fetchLichessGames, parsePgnToGame } from './lib/importers';
 import { CLASS_META, formatEval } from './lib/evalMath';
 import { StockfishAnalyzer } from './lib/stockfishEngine';
 import { buildAnalyzedMove, buildGameReport } from './lib/tactics';
-import { generateAiGameSummary, generateAiMoveExplanation } from './lib/aiCoach';
+import {
+  analyzeGameForCareer,
+  buildCareerReport,
+} from './lib/careerAnalyzer';
+import {
+  generateAiCareerSummary,
+  generateAiGameSummary,
+  generateAiMoveExplanation,
+} from './lib/aiCoach';
 import { ChessBoardView } from './components/ChessBoardView';
 import { EvalGraph } from './components/EvalGraph';
 import { CoachPanel } from './components/CoachPanel';
@@ -36,8 +50,11 @@ import { MoveList } from './components/MoveList';
 import { ReportPanel } from './components/ReportPanel';
 import { ImportModal } from './components/ImportModal';
 import { SettingsModal } from './components/SettingsModal';
+import { PlayerReviewView } from './components/PlayerReviewView';
+import { WalkthroughReel } from './components/WalkthroughReel';
 
 const SETTINGS_KEY = 'chesslens.settings.v2';
+const LAST_USER_KEY = 'chesslens.lastPlayer.v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   depth: 13,
@@ -58,9 +75,22 @@ function loadSettings(): AppSettings {
   }
 }
 
+function loadLastPlayer(): { platform: 'chesscom' | 'lichess'; username: string } {
+  try {
+    const raw = localStorage.getItem(LAST_USER_KEY);
+    if (!raw) return { platform: 'chesscom', username: '' };
+    return JSON.parse(raw) as { platform: 'chesscom' | 'lichess'; username: string };
+  } catch {
+    return { platform: 'chesscom', username: '' };
+  }
+}
+
 type PanelTab = 'coach' | 'moves' | 'report';
+type AppView = 'board' | 'career' | 'reel';
 
 export default function App() {
+  const lastPlayer = useMemo(() => loadLastPlayer(), []);
+  const [view, setView] = useState<AppView>('board');
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const [game, setGame] = useState<LoadedGame>(() => parsePgnToGame(SAMPLE_GAMES[1].pgn, 'sample'));
   const [currentPly, setCurrentPly] = useState(0);
@@ -73,7 +103,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Analysis state
+  // Single-game analysis state
   const engineRef = useRef<StockfishAnalyzer | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [progressDone, setProgressDone] = useState(0);
@@ -82,6 +112,18 @@ export default function App() {
   const [startEval, setStartEval] = useState<PositionAnalysis | null>(null);
   const [analyzedMoves, setAnalyzedMoves] = useState<AnalyzedMove[]>([]);
   const [report, setReport] = useState<GameReport | null>(null);
+
+  // Career / Player Review state
+  const careerEngineRef = useRef<StockfishAnalyzer | null>(null);
+  const [careerReport, setCareerReport] = useState<CareerReport | null>(null);
+  const [careerScanning, setCareerScanning] = useState(false);
+  const [careerStatus, setCareerStatus] = useState('');
+  const [careerGameIndex, setCareerGameIndex] = useState(0);
+  const [careerGameTotal, setCareerGameTotal] = useState(0);
+  const [careerGameFraction, setCareerGameFraction] = useState(0);
+  const [careerError, setCareerError] = useState<string | null>(null);
+  const [careerAiLoading, setCareerAiLoading] = useState(false);
+  const [careerAiError, setCareerAiError] = useState<string | null>(null);
 
   // Follow-up / Refutation line preview
   const [previewLineKind, setPreviewLineKind] = useState<'refutation' | 'best' | null>(null);
@@ -120,6 +162,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       engineRef.current?.dispose();
+      careerEngineRef.current?.dispose();
     };
   }, []);
 
@@ -177,10 +220,224 @@ export default function App() {
       setCurrentPly(0);
       setOrientation(initialOrientation);
       setActiveTab('coach');
+      setView('board');
       showToast('Game loaded — click "Analyze" to review!');
     },
     [resetAnalysisState, showToast]
   );
+
+  /**
+   * Load an already-analyzed bundle from Player Review instantaneously (zero wait!).
+   */
+  const handleOpenBundleAtPly = useCallback(
+    (bundle: AnalyzedGameBundle, ply: number, userSide: Side, enterRetry = false) => {
+      engineRef.current?.cancel();
+      setIsAnalyzing(false);
+      setIsPlaying(false);
+      setFocusMode(false);
+      setAnalysisError(null);
+      setAiMoveError(null);
+      setAiSummaryError(null);
+      setPreviewLineKind(null);
+      setPreviewStep(0);
+      setGame(bundle.game);
+      setStartEval(bundle.startEval);
+      setAnalyzedMoves(bundle.analyzedMoves);
+      setReport(bundle.report);
+      setOrientation(userSide);
+      setActiveTab('coach');
+      setView('board');
+
+      if (enterRetry) {
+        const clampedPly = Math.max(1, Math.min(bundle.analyzedMoves.length, ply));
+        setRetryPlies([clampedPly]);
+        setRetryIndex(0);
+        setRetryStatus('prompt');
+        setRetryWrongSan(null);
+        setRetryHintShown(false);
+        setRetryActive(true);
+        setCurrentPly(clampedPly - 1);
+      } else {
+        setRetryActive(false);
+        setCurrentPly(Math.max(0, Math.min(bundle.game.moves.length, ply)));
+      }
+    },
+    []
+  );
+
+  // Career / Player Review Scanner
+  const runCareerScan = useCallback(
+    async (
+      remotes: RemoteGameSummary[],
+      username: string,
+      platform: 'chesscom' | 'lichess',
+      mode: CareerScanMode
+    ) => {
+      if (!careerEngineRef.current) {
+        careerEngineRef.current = new StockfishAnalyzer();
+      }
+      careerEngineRef.current.resetCancelled();
+      setCareerScanning(true);
+      setCareerError(null);
+      setCareerAiError(null);
+      setCareerReport(null);
+      setCareerGameTotal(remotes.length);
+      setCareerGameIndex(0);
+      setCareerGameFraction(0);
+
+      const summaries: CareerGameSummary[] = [];
+      try {
+        for (let i = 0; i < remotes.length; i++) {
+          if (careerEngineRef.current.isCancelled()) break;
+          const r = remotes[i];
+          setCareerGameIndex(i + 1);
+          setCareerGameFraction(0);
+          setCareerStatus(`Preparing game vs ${r.white.toLowerCase() === username.toLowerCase() ? r.black : r.white}…`);
+
+          let loaded: LoadedGame;
+          try {
+            loaded = parsePgnToGame(r.pgn, r.source, {
+              white: r.white,
+              black: r.black,
+              whiteElo: r.whiteElo,
+              blackElo: r.blackElo,
+              result: r.result,
+              date: r.date,
+              timeControl: r.timeControl,
+              url: r.url,
+            });
+          } catch {
+            continue;
+          }
+
+          const userSide: Side =
+            r.black.trim().toLowerCase() === username.trim().toLowerCase() ? 'b' : 'w';
+
+          const { summary } = await analyzeGameForCareer({
+            engine: careerEngineRef.current,
+            remote: r,
+            loaded,
+            userSide,
+            mode,
+            onStatus: (label, frac) => {
+              setCareerStatus(label);
+              setCareerGameFraction(frac);
+            },
+          });
+
+          summaries.push(summary);
+          // Stream live report after every single game finishes!
+          setCareerReport(buildCareerReport(username, platform, mode, [...summaries]));
+        }
+        if (summaries.length > 0) {
+          const finalReport = buildCareerReport(username, platform, mode, [...summaries]);
+          setCareerReport(finalReport);
+          setView('reel');
+          showToast(`Playing your ${summaries.length}-game Mistakes Walkthrough!`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Player Review failed.';
+        if (msg !== 'Career review cancelled') {
+          setCareerError(msg);
+        }
+      } finally {
+        setCareerScanning(false);
+        setCareerStatus('');
+      }
+    },
+    [showToast]
+  );
+
+  const handleStartCareerScan = useCallback(
+    async ({
+      platform,
+      username,
+      count,
+      mode,
+    }: {
+      platform: 'chesscom' | 'lichess';
+      username: string;
+      count: 5 | 10 | 15;
+      mode: CareerScanMode;
+    }) => {
+      setCareerError(null);
+      setCareerScanning(true);
+      setCareerStatus(`Fetching last ${count} games from ${platform === 'chesscom' ? 'Chess.com' : 'Lichess'}…`);
+      setCareerGameIndex(0);
+      setCareerGameTotal(count);
+      setCareerGameFraction(0);
+
+      try {
+        localStorage.setItem(LAST_USER_KEY, JSON.stringify({ platform, username }));
+      } catch {
+        // ignore
+      }
+
+      try {
+        const remotes =
+          platform === 'chesscom'
+            ? await fetchChessComGames(username, count)
+            : await fetchLichessGames(username, count);
+
+        if (remotes.length === 0) {
+          setCareerError('No public games found for that username.');
+          setCareerScanning(false);
+          return;
+        }
+        await runCareerScan(remotes, username, platform, mode);
+      } catch (err) {
+        setCareerError(err instanceof Error ? err.message : 'Could not fetch games.');
+        setCareerScanning(false);
+      }
+    },
+    [runCareerScan]
+  );
+
+  const handleTrySamplePack = useCallback(
+    async (mode: CareerScanMode) => {
+      const remotes: RemoteGameSummary[] = SAMPLE_GAMES.map((s, idx) => {
+        const parsed = parsePgnToGame(s.pgn, 'sample');
+        return {
+          id: `sample-${s.id}`,
+          source: 'lichess',
+          white: idx === 2 ? parsed.meta.white : 'You',
+          black: idx === 2 ? 'You' : parsed.meta.black,
+          whiteElo: parsed.meta.whiteElo,
+          blackElo: parsed.meta.blackElo,
+          result: parsed.meta.result,
+          date: parsed.meta.date ?? 'Sample',
+          timeControl: 'rapid',
+          pgn: s.pgn,
+        };
+      });
+      await runCareerScan(remotes, 'You', 'lichess', mode);
+    },
+    [runCareerScan]
+  );
+
+  const handleStopCareerScan = useCallback(() => {
+    careerEngineRef.current?.cancel();
+    setCareerScanning(false);
+    showToast('Scan stopped — showing completed games.');
+  }, [showToast]);
+
+  const handleGenerateCareerAiSummary = useCallback(async () => {
+    if (!settings.geminiApiKey || !careerReport) return;
+    setCareerAiLoading(true);
+    setCareerAiError(null);
+    try {
+      const text = await generateAiCareerSummary(
+        settings.geminiApiKey,
+        settings.geminiModel,
+        careerReport
+      );
+      setCareerReport((prev) => (prev ? { ...prev, aiSummary: text } : prev));
+    } catch (err) {
+      setCareerAiError(err instanceof Error ? err.message : 'AI summary failed.');
+    } finally {
+      setCareerAiLoading(false);
+    }
+  }, [settings.geminiApiKey, settings.geminiModel, careerReport]);
 
   const handleStartAnalyze = useCallback(async () => {
     if (isAnalyzing) return;
@@ -188,6 +445,7 @@ export default function App() {
     setIsPlaying(false);
     setIsAnalyzing(true);
     setFocusMode(false);
+    setView('board');
     setProgressDone(0);
     setProgressTotal(game.fens.length);
 
@@ -216,14 +474,15 @@ export default function App() {
           ? { eco: deepestOpening.eco, name: deepestOpening.name }
           : null;
 
-        const analyzed = buildAnalyzedMove({
-          move,
-          evalBefore: evals[i],
-          evalAfter: evals[i + 1],
-          isBook,
-          openingInfo,
-        });
-        builtMoves.push(analyzed);
+        builtMoves.push(
+          buildAnalyzedMove({
+            move,
+            evalBefore: evals[i],
+            evalAfter: evals[i + 1],
+            isBook,
+            openingInfo,
+          })
+        );
       }
 
       const builtReport = buildGameReport(game, builtMoves);
@@ -281,7 +540,7 @@ export default function App() {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (importOpen || settingsOpen) return;
+      if (importOpen || settingsOpen || view !== 'board') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -312,7 +571,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [importOpen, settingsOpen, retryActive, currentPly, game.moves.length, selectPly, handleToggleFocus]);
+  }, [importOpen, settingsOpen, view, retryActive, currentPly, game.moves.length, selectPly, handleToggleFocus]);
 
   const retryTargetMove = retryActive ? analyzedMoves[retryPlies[retryIndex] - 1] ?? null : null;
   const activeMove = retryActive
@@ -585,48 +844,70 @@ export default function App() {
         </div>
 
         <div className="topbar-center">
-          <div className="game-title">
-            <span>{game.meta.white}</span>
-            <span style={{ color: 'var(--text-muted)' }}>vs</span>
-            <span>{game.meta.black}</span>
-            <span className="eval-pill" style={{ fontSize: '0.7rem' }}>
-              {game.meta.result}
-            </span>
-          </div>
-          <span className="game-subtitle">
-            {report?.opening
-              ? `${report.opening.eco} · ${report.opening.name}`
-              : `${game.moves.length} half-moves`}
-          </span>
+          {view === 'board' ? (
+            <>
+              <div className="game-title">
+                <span>{game.meta.white}</span>
+                <span style={{ color: 'var(--text-muted)' }}>vs</span>
+                <span>{game.meta.black}</span>
+                <span className="eval-pill" style={{ fontSize: '0.7rem' }}>
+                  {game.meta.result}
+                </span>
+              </div>
+              <span className="game-subtitle">
+                {report?.opening
+                  ? `${report.opening.eco} · ${report.opening.name}`
+                  : `${game.moves.length} half-moves`}
+              </span>
+            </>
+          ) : (
+            <div className="game-title">
+              <TrendingUp size={14} color="#81b64c" />
+              <span>Multi-Game Deep Player Review</span>
+            </div>
+          )}
         </div>
 
         <div className="topbar-actions">
+          <button
+            type="button"
+            className={`btn ${view === 'career' || view === 'reel' ? 'btn-active' : ''}`}
+            onClick={() => setView((v) => (v === 'board' ? 'career' : 'board'))}
+            title="Watch a guided walkthrough of your biggest mistakes across your last 5–15 games"
+          >
+            <TrendingUp size={14} />
+            <span className="btn-label-hide-md">Player Review</span>
+          </button>
+
           <button type="button" className="btn" onClick={() => setImportOpen(true)}>
             <FolderOpen size={14} />
             <span className="btn-label-hide-md">Import</span>
           </button>
 
-          {!isAnalyzing ? (
-            <button type="button" className="btn btn-primary" onClick={handleStartAnalyze}>
-              <Sparkles size={14} />
-              <span>{analyzedMoves.length > 0 ? 'Re-Analyze' : 'Analyze'}</span>
-            </button>
-          ) : (
-            <button type="button" className="btn btn-danger" onClick={handleCancelAnalyze}>
-              <StopIcon size={12} fill="currentColor" />
-              Stop ({progressPct}%)
+          {view === 'board' &&
+            (!isAnalyzing ? (
+              <button type="button" className="btn btn-primary" onClick={handleStartAnalyze}>
+                <Sparkles size={14} />
+                <span>{analyzedMoves.length > 0 ? 'Re-Analyze' : 'Analyze'}</span>
+              </button>
+            ) : (
+              <button type="button" className="btn btn-danger" onClick={handleCancelAnalyze}>
+                <StopIcon size={12} fill="currentColor" />
+                Stop ({progressPct}%)
+              </button>
+            ))}
+
+          {view === 'board' && (
+            <button
+              type="button"
+              className={`btn btn-icon ${focusMode ? 'btn-active' : ''}`}
+              onClick={handleToggleFocus}
+              title={focusMode ? 'Exit Focus Mode (Z)' : 'Focus Mode (Z)'}
+              aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
+            >
+              {focusMode ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
           )}
-
-          <button
-            type="button"
-            className={`btn btn-icon ${focusMode ? 'btn-active' : ''}`}
-            onClick={handleToggleFocus}
-            title={focusMode ? 'Exit Focus Mode (Z)' : 'Focus Mode (Z)'}
-            aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
-          >
-            {focusMode ? <EyeOff size={15} /> : <Eye size={15} />}
-          </button>
 
           <button
             type="button"
@@ -650,224 +931,269 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Full-Viewport Workspace */}
-      <main className={`workspace ${focusMode ? 'focus-mode' : ''}`}>
-        {/* Left: Dominant Large Board */}
-        <section className="board-stage">
-          <ChessBoardView
-            fen={boardViewState.fen}
-            lastMove={boardViewState.lastMove}
-            orientation={orientation}
-            theme={settings.boardTheme}
-            showEvalBar={settings.showEvalBar}
-            showArrows={settings.showArrows}
-            whiteWinPercent={currentWhiteWin}
-            evalCp={currentCp}
-            evalMate={currentMate}
-            arrows={boardViewState.arrows}
-            badgeSquare={boardViewState.badgeSquare}
-            badgeMove={boardViewState.badgeMove}
-            whiteName={game.meta.white}
-            whiteElo={game.meta.whiteElo}
-            whiteAcc={report?.white.accuracy}
-            blackName={game.meta.black}
-            blackElo={game.meta.blackElo}
-            blackAcc={report?.black.accuracy}
-            interactiveMode={
-              retryActive && (retryStatus === 'prompt' || retryStatus === 'wrong')
-            }
-            onUserMove={handleRetryUserMove}
-            canGoBack={!retryActive && currentPly > 0}
-            canGoForward={!retryActive && currentPly < game.moves.length}
-            isPlaying={isPlaying}
-            focusMode={focusMode}
-            isFullscreen={isFullscreen}
-            onFirst={() => selectPly(0)}
-            onPrev={() => selectPly(currentPly - 1)}
-            onTogglePlay={() => setIsPlaying((p) => !p)}
-            onNext={() => selectPly(currentPly + 1)}
-            onLast={() => selectPly(game.moves.length)}
-            onFlip={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-            onToggleArrows={() => setSettings((s) => ({ ...s, showArrows: !s.showArrows }))}
-            onToggleFocus={handleToggleFocus}
-            onToggleFullscreen={handleToggleFullscreen}
-            onCopyPgn={handleCopyPgn}
-          />
+      {/* Main Content: Board Review / Multi-Game Player Review / Guided Video Reel */}
+      {view === 'reel' && careerReport ? (
+        <WalkthroughReel
+          report={careerReport}
+          boardTheme={settings.boardTheme}
+          showEvalBar={settings.showEvalBar}
+          onExit={() => setView('career')}
+          onOpenFullGame={(bundle, ply, userSide) =>
+            handleOpenBundleAtPly(bundle, ply, userSide, false)
+          }
+          onRetryClip={(bundle, ply, userSide) =>
+            handleOpenBundleAtPly(bundle, ply, userSide, true)
+          }
+        />
+      ) : view === 'career' ? (
+        <PlayerReviewView
+          report={careerReport}
+          isScanning={careerScanning}
+          scanStatus={careerStatus}
+          scanGameIndex={careerGameIndex}
+          scanGameTotal={careerGameTotal}
+          scanGameFraction={careerGameFraction}
+          scanError={careerError}
+          defaultUsername={lastPlayer.username}
+          defaultPlatform={lastPlayer.platform}
+          hasGeminiKey={Boolean(settings.geminiApiKey.trim())}
+          aiSummaryLoading={careerAiLoading}
+          aiSummaryError={careerAiError}
+          onStartScan={handleStartCareerScan}
+          onTrySamplePack={handleTrySamplePack}
+          onStopScan={handleStopCareerScan}
+          onBackToBoard={() => setView('board')}
+          onOpenGameAtPly={(bundle, ply, userSide) =>
+            handleOpenBundleAtPly(bundle, ply, userSide, false)
+          }
+          onRetryProof={(bundle, ply, userSide) =>
+            handleOpenBundleAtPly(bundle, ply, userSide, true)
+          }
+          onStartReel={() => setView('reel')}
+          onGenerateAiSummary={handleGenerateCareerAiSummary}
+        />
+      ) : (
+        <main className={`workspace ${focusMode ? 'focus-mode' : ''}`}>
+          {/* Left: Dominant Large Board */}
+          <section className="board-stage">
+            <ChessBoardView
+              fen={boardViewState.fen}
+              lastMove={boardViewState.lastMove}
+              orientation={orientation}
+              theme={settings.boardTheme}
+              showEvalBar={settings.showEvalBar}
+              showArrows={settings.showArrows}
+              whiteWinPercent={currentWhiteWin}
+              evalCp={currentCp}
+              evalMate={currentMate}
+              arrows={boardViewState.arrows}
+              badgeSquare={boardViewState.badgeSquare}
+              badgeMove={boardViewState.badgeMove}
+              whiteName={game.meta.white}
+              whiteElo={game.meta.whiteElo}
+              whiteAcc={report?.white.accuracy}
+              blackName={game.meta.black}
+              blackElo={game.meta.blackElo}
+              blackAcc={report?.black.accuracy}
+              interactiveMode={
+                retryActive && (retryStatus === 'prompt' || retryStatus === 'wrong')
+              }
+              onUserMove={handleRetryUserMove}
+              canGoBack={!retryActive && currentPly > 0}
+              canGoForward={!retryActive && currentPly < game.moves.length}
+              isPlaying={isPlaying}
+              focusMode={focusMode}
+              isFullscreen={isFullscreen}
+              onFirst={() => selectPly(0)}
+              onPrev={() => selectPly(currentPly - 1)}
+              onTogglePlay={() => setIsPlaying((p) => !p)}
+              onNext={() => selectPly(currentPly + 1)}
+              onLast={() => selectPly(game.moves.length)}
+              onFlip={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+              onToggleArrows={() => setSettings((s) => ({ ...s, showArrows: !s.showArrows }))}
+              onToggleFocus={handleToggleFocus}
+              onToggleFullscreen={handleToggleFullscreen}
+              onCopyPgn={handleCopyPgn}
+            />
 
-          {/* In Focus Mode, show a clean one-line verdict pill under the board */}
-          {focusMode && activeMove && (
-            <div className="focus-coach-strip">
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                <span
-                  className="move-dot"
-                  style={{
-                    backgroundColor: CLASS_META[activeMove.classification].color,
-                    color: '#ffffff',
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  {CLASS_META[activeMove.classification].shortLabel}
+            {focusMode && activeMove && (
+              <div className="focus-coach-strip">
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <span
+                    className="move-dot"
+                    style={{
+                      backgroundColor: CLASS_META[activeMove.classification].color,
+                      color: '#ffffff',
+                      fontFamily: 'var(--font-mono)',
+                    }}
+                  >
+                    {CLASS_META[activeMove.classification].shortLabel}
+                  </span>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>{activeMove.san}</strong>
+                  <span
+                    style={{
+                      color: 'var(--text-secondary)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {activeMove.headline}
+                    {activeMove.bestMoveSan && activeMove.bestMoveSan !== activeMove.san
+                      ? ` · Best: ${activeMove.bestMoveSan}`
+                      : ''}
+                  </span>
                 </span>
-                <strong style={{ fontFamily: 'var(--font-mono)' }}>{activeMove.san}</strong>
-                <span
-                  style={{
-                    color: 'var(--text-secondary)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {activeMove.headline}
-                  {activeMove.bestMoveSan && activeMove.bestMoveSan !== activeMove.san
-                    ? ` · Best: ${activeMove.bestMoveSan}`
-                    : ''}
+                <span className="eval-pill">
+                  {formatEval(
+                    activeMove.cpWhiteAfter,
+                    activeMove.mateWhiteAfter,
+                    activeMove.whiteWinAfter
+                  )}
                 </span>
-              </span>
-              <span className="eval-pill">
-                {formatEval(activeMove.cpWhiteAfter, activeMove.mateWhiteAfter, activeMove.whiteWinAfter)}
-              </span>
-            </div>
-          )}
-        </section>
-
-        {/* Right: Docked Chess.com Game Review Panel (hidden in Focus Mode) */}
-        {!focusMode && (
-          <aside className="side-panel">
-            <div className="panel-tabs" role="tablist" aria-label="Analysis views">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'coach'}
-                className={`panel-tab ${activeTab === 'coach' ? 'active' : ''}`}
-                onClick={() => setActiveTab('coach')}
-              >
-                <MessageSquareText size={14} />
-                Review
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'moves'}
-                className={`panel-tab ${activeTab === 'moves' ? 'active' : ''}`}
-                onClick={() => setActiveTab('moves')}
-              >
-                <ListOrdered size={14} />
-                Moves
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'report'}
-                className={`panel-tab ${activeTab === 'report' ? 'active' : ''}`}
-                onClick={() => setActiveTab('report')}
-              >
-                <BarChart3 size={14} />
-                Report
-              </button>
-            </div>
-
-            {analyzedMoves.length > 0 && (
-              <div className="panel-graph-slot">
-                <EvalGraph
-                  analyzedMoves={analyzedMoves}
-                  currentPly={retryActive && retryTargetMove ? retryTargetMove.ply : currentPly}
-                  startWinWhite={startEval?.winChanceWhite ?? 50}
-                  onSelectPly={(ply) => {
-                    setRetryActive(false);
-                    selectPly(ply);
-                  }}
-                />
               </div>
             )}
+          </section>
 
-            <div className="panel-body scroller">
-              {isAnalyzing && (
-                <div className="progress-card" role="status" aria-live="polite">
-                  <div className="progress-row">
-                    <span>Stockfish 19 (Depth {settings.depth})…</span>
-                    <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
-                      {progressDone}/{progressTotal} ({progressPct}%)
-                    </span>
-                  </div>
-                  <div className="progress-track">
-                    <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-                  </div>
-                  <span className="hint-text">
-                    Grading moves with MultiPV = 2 to find best moves &amp; tactics.
-                  </span>
+          {/* Right: Docked Chess.com Game Review Panel */}
+          {!focusMode && (
+            <aside className="side-panel">
+              <div className="panel-tabs" role="tablist" aria-label="Analysis views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'coach'}
+                  className={`panel-tab ${activeTab === 'coach' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('coach')}
+                >
+                  <MessageSquareText size={14} />
+                  Review
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'moves'}
+                  className={`panel-tab ${activeTab === 'moves' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('moves')}
+                >
+                  <ListOrdered size={14} />
+                  Moves
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'report'}
+                  className={`panel-tab ${activeTab === 'report' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('report')}
+                >
+                  <BarChart3 size={14} />
+                  Report
+                </button>
+              </div>
+
+              {analyzedMoves.length > 0 && (
+                <div className="panel-graph-slot">
+                  <EvalGraph
+                    analyzedMoves={analyzedMoves}
+                    currentPly={retryActive && retryTargetMove ? retryTargetMove.ply : currentPly}
+                    startWinWhite={startEval?.winChanceWhite ?? 50}
+                    onSelectPly={(ply) => {
+                      setRetryActive(false);
+                      selectPly(ply);
+                    }}
+                  />
                 </div>
               )}
 
-              {analysisError && <div className="error-banner">{analysisError}</div>}
+              <div className="panel-body scroller">
+                {isAnalyzing && (
+                  <div className="progress-card" role="status" aria-live="polite">
+                    <div className="progress-row">
+                      <span>Stockfish 19 (Depth {settings.depth})…</span>
+                      <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
+                        {progressDone}/{progressTotal} ({progressPct}%)
+                      </span>
+                    </div>
+                    <div className="progress-track">
+                      <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+                    </div>
+                    <span className="hint-text">
+                      Grading moves with MultiPV = 2 to find best moves &amp; tactics.
+                    </span>
+                  </div>
+                )}
 
-              {activeTab === 'coach' && (
-                <CoachPanel
-                  move={activeMove}
-                  hasAnalysis={analyzedMoves.length > 0}
-                  isAnalyzing={isAnalyzing}
-                  onStartAnalyze={handleStartAnalyze}
-                  onJumpNextKeyMoment={handleJumpNextKey}
-                  hasNextKeyMoment={nextKeyPly !== null}
-                  previewLineKind={previewLineKind}
-                  previewStep={previewStep}
-                  onPreviewMove={(kind, step) => {
-                    setPreviewLineKind(kind);
-                    setPreviewStep(step);
-                  }}
-                  onExitPreview={() => {
-                    setPreviewLineKind(null);
-                    setPreviewStep(0);
-                  }}
-                  retryActive={retryActive}
-                  retryIndex={retryIndex}
-                  retryTotal={retryPlies.length}
-                  retryStatus={retryStatus}
-                  retryWrongSan={retryWrongSan}
-                  onStartRetry={handleStartRetry}
-                  onRetryHint={() => setRetryHintShown(true)}
-                  onRetryReveal={() => setRetryStatus('revealed')}
-                  onRetryNext={handleRetryNext}
-                  onRetryExit={() => setRetryActive(false)}
-                  hasGeminiKey={Boolean(settings.geminiApiKey.trim())}
-                  aiLoading={aiMoveLoading}
-                  aiError={aiMoveError}
-                  onAskAiForMove={handleAskAiMove}
-                />
-              )}
+                {analysisError && <div className="error-banner">{analysisError}</div>}
 
-              {activeTab === 'moves' && (
-                <MoveList
-                  game={game}
-                  analyzedMoves={analyzedMoves}
-                  currentPly={currentPly}
-                  onSelectPly={(ply) => {
-                    setRetryActive(false);
-                    selectPly(ply);
-                  }}
-                />
-              )}
+                {activeTab === 'coach' && (
+                  <CoachPanel
+                    move={activeMove}
+                    hasAnalysis={analyzedMoves.length > 0}
+                    isAnalyzing={isAnalyzing}
+                    onStartAnalyze={handleStartAnalyze}
+                    onJumpNextKeyMoment={handleJumpNextKey}
+                    hasNextKeyMoment={nextKeyPly !== null}
+                    previewLineKind={previewLineKind}
+                    previewStep={previewStep}
+                    onPreviewMove={(kind, step) => {
+                      setPreviewLineKind(kind);
+                      setPreviewStep(step);
+                    }}
+                    onExitPreview={() => {
+                      setPreviewLineKind(null);
+                      setPreviewStep(0);
+                    }}
+                    retryActive={retryActive}
+                    retryIndex={retryIndex}
+                    retryTotal={retryPlies.length}
+                    retryStatus={retryStatus}
+                    retryWrongSan={retryWrongSan}
+                    onStartRetry={handleStartRetry}
+                    onRetryHint={() => setRetryHintShown(true)}
+                    onRetryReveal={() => setRetryStatus('revealed')}
+                    onRetryNext={handleRetryNext}
+                    onRetryExit={() => setRetryActive(false)}
+                    hasGeminiKey={Boolean(settings.geminiApiKey.trim())}
+                    aiLoading={aiMoveLoading}
+                    aiError={aiMoveError}
+                    onAskAiForMove={handleAskAiMove}
+                  />
+                )}
 
-              {activeTab === 'report' && (
-                <ReportPanel
-                  meta={game.meta}
-                  report={report}
-                  analyzedMoves={analyzedMoves}
-                  onJumpToPly={(ply) => {
-                    setRetryActive(false);
-                    selectPly(ply);
-                    setActiveTab('coach');
-                  }}
-                  onStartRetry={handleStartRetry}
-                  hasGeminiKey={Boolean(settings.geminiApiKey.trim())}
-                  aiSummaryLoading={aiSummaryLoading}
-                  aiSummaryError={aiSummaryError}
-                  onGenerateAiSummary={handleGenerateAiSummary}
-                />
-              )}
-            </div>
-          </aside>
-        )}
-      </main>
+                {activeTab === 'moves' && (
+                  <MoveList
+                    game={game}
+                    analyzedMoves={analyzedMoves}
+                    currentPly={currentPly}
+                    onSelectPly={(ply) => {
+                      setRetryActive(false);
+                      selectPly(ply);
+                    }}
+                  />
+                )}
+
+                {activeTab === 'report' && (
+                  <ReportPanel
+                    meta={game.meta}
+                    report={report}
+                    analyzedMoves={analyzedMoves}
+                    onJumpToPly={(ply) => {
+                      setRetryActive(false);
+                      selectPly(ply);
+                      setActiveTab('coach');
+                    }}
+                    onStartRetry={handleStartRetry}
+                    hasGeminiKey={Boolean(settings.geminiApiKey.trim())}
+                    aiSummaryLoading={aiSummaryLoading}
+                    aiSummaryError={aiSummaryError}
+                    onGenerateAiSummary={handleGenerateAiSummary}
+                  />
+                )}
+              </div>
+            </aside>
+          )}
+        </main>
+      )}
 
       {/* Modals */}
       <ImportModal

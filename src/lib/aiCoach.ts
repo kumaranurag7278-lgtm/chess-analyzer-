@@ -1,4 +1,4 @@
-import type { AnalyzedMove, GameMeta, GameReport } from '../types/chess';
+import type { AnalyzedMove, CareerReport, GameMeta, GameReport } from '../types/chess';
 
 const DEFAULT_MODEL = 'gemini-2.5-flash';
 
@@ -107,6 +107,49 @@ Black accuracy: ${report.black.accuracy}% (Opening ${report.black.openingAccurac
 
 Key turning points:
 ${keyMoments || 'Very clean game with few major swings.'}`;
+
+  return callGemini(apiKey, model, prompt);
+}
+
+/**
+ * Ask the optional AI coach to synthesize a 10-game Player Review summary strictly from real stats & proof cards.
+ */
+export async function generateAiCareerSummary(
+  apiKey: string,
+  model: string,
+  report: CareerReport
+): Promise<string> {
+  const patternSummary = report.patterns
+    .slice(0, 4)
+    .map(
+      (p) =>
+        `- ${p.title}: ${p.totalCount}x across ${p.gameCount} games (worst example: Move ${p.proofs[0]?.moveNumber} ${p.proofs[0]?.san} vs ${p.proofs[0]?.opponent}; fix: ${p.proofs[0]?.bestMoveSan})`
+    )
+    .join('\n');
+
+  const openingSummary = report.openings
+    .slice(0, 4)
+    .map((o) => `- ${o.name}: ${o.wins}W-${o.losses}L-${o.draws}D, avg ${o.avgAccuracy}%`)
+    .join('\n');
+
+  const prompt = `You are a friendly, direct chess coach reviewing a player's last ${report.totalGames} games.
+
+CRITICAL RULES:
+- Use ONLY the facts provided below. Never invent moves or games.
+- Keep it super simple, conversational, and practical (5-6 sentences max, no markdown headers).
+- Mention their biggest strength, their #1 recurring leak with an exact opponent/move example, and what single habit will help them rank up fastest.
+
+Player: ${report.username} (${report.platform})
+Record: ${report.record.wins}W-${report.record.losses}L-${report.record.draws}D | Avg Accuracy: ${report.avgAccuracy}%
+White avg: ${report.record.white.avgAccuracy ?? '-'}% | Black avg: ${report.record.black.avgAccuracy ?? '-'}%
+Phase Accuracy: Opening ${report.phaseAccuracy.opening ?? '-'}%, Middlegame ${report.phaseAccuracy.middlegame ?? '-'}%, Endgame ${report.phaseAccuracy.endgame ?? '-'}%
+Threw away winning games: ${report.threwAwayCount}
+
+Recurring patterns:
+${patternSummary || 'Very few recurring errors.'}
+
+Openings:
+${openingSummary || 'Mixed openings.'}`;
 
   return callGemini(apiKey, model, prompt);
 }

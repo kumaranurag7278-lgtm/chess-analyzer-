@@ -18,6 +18,7 @@ interface RawPv {
 export class StockfishAnalyzer {
   private worker: Worker | null = null;
   private ready = false;
+  private currentMultiPv = 2;
   private cancelled = false;
   private currentListener: ((line: string) => void) | null = null;
 
@@ -35,6 +36,7 @@ export class StockfishAnalyzer {
         if (line === 'uciok') {
           worker.postMessage('setoption name MultiPV value 2');
           worker.postMessage('setoption name Hash value 32');
+          this.currentMultiPv = 2;
           worker.postMessage('isready');
         } else if (line === 'readyok') {
           clearTimeout(timeout);
@@ -54,6 +56,21 @@ export class StockfishAnalyzer {
     });
   }
 
+  async setMultiPv(count: 1 | 2): Promise<void> {
+    await this.init();
+    if (this.currentMultiPv === count) return;
+    this.worker!.postMessage(`setoption name MultiPV value ${count}`);
+    this.currentMultiPv = count;
+  }
+
+  resetCancelled(): void {
+    this.cancelled = false;
+  }
+
+  isCancelled(): boolean {
+    return this.cancelled;
+  }
+
   cancel(): void {
     this.cancelled = true;
     this.worker?.postMessage('stop');
@@ -69,10 +86,14 @@ export class StockfishAnalyzer {
   }
 
   /**
-   * Evaluate a single FEN position at the given depth.
+   * Evaluate a single FEN position at the given depth (and optional MultiPV override).
    */
-  async evaluatePosition(fen: string, depth: number): Promise<PositionAnalysis> {
+  async evaluatePosition(fen: string, depth: number, multiPv: 1 | 2 = 2): Promise<PositionAnalysis> {
     await this.init();
+    if (this.currentMultiPv !== multiPv) {
+      this.worker!.postMessage(`setoption name MultiPV value ${multiPv}`);
+      this.currentMultiPv = multiPv;
+    }
     const worker = this.worker!;
     const chess = new Chess(fen);
     const turn = chess.turn(); // 'w' or 'b'
