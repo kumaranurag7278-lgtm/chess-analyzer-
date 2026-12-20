@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -86,6 +86,13 @@ export function PlayerReviewView({
   const [mode, setMode] = useState<CareerScanMode>('deep_hybrid');
   const [tab, setTab] = useState<ReviewTab>('overview');
   const [showFixSet, setShowFixSet] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (defaultUsername) {
+      setPlatform(defaultPlatform);
+      setUsername(defaultUsername);
+    }
+  }, [defaultPlatform, defaultUsername]);
 
   const toggleProofFix = (key: string) => {
     setShowFixSet((prev) => ({ ...prev, [key]: !prev[key] }));

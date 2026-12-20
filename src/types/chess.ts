@@ -290,6 +290,16 @@ export interface CareerFixTip {
   targetPly?: number;
 }
 
+export interface ConnectedAccount {
+  platform: 'chesscom' | 'lichess';
+  username: string;
+  displayName: string;
+  avatarUrl?: string;
+  rating?: number;
+  connectedAt: number;
+  rememberForever: boolean;
+}
+
 export interface CareerReport {
   username: string;
   platform: 'chesscom' | 'lichess';

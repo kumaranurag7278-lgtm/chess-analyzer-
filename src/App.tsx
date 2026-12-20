@@ -14,6 +14,7 @@ import {
   Sparkles,
   Square as StopIcon,
   TrendingUp,
+  User,
 } from 'lucide-react';
 import type {
   AnalyzedGameBundle,
@@ -22,6 +23,7 @@ import type {
   CareerGameSummary,
   CareerReport,
   CareerScanMode,
+  ConnectedAccount,
   GameReport,
   LoadedGame,
   PositionAnalysis,
@@ -52,9 +54,21 @@ import { ImportModal } from './components/ImportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PlayerReviewView } from './components/PlayerReviewView';
 import { WalkthroughReel } from './components/WalkthroughReel';
+import { AccountModal } from './components/AccountModal';
 
 const SETTINGS_KEY = 'chesslens.settings.v2';
 const LAST_USER_KEY = 'chesslens.lastPlayer.v1';
+const ACCOUNT_KEY = 'chesslens.account.v1';
+
+function loadConnectedAccount(): ConnectedAccount | null {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as ConnectedAccount;
+  } catch {
+    return null;
+  }
+}
 
 const DEFAULT_SETTINGS: AppSettings = {
   depth: 13,
@@ -100,6 +114,9 @@ export default function App() {
   const [focusMode, setFocusMode] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [importAutoFetch, setImportAutoFetch] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [account, setAccount] = useState<ConnectedAccount | null>(() => loadConnectedAccount());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -393,6 +410,37 @@ export default function App() {
     [runCareerScan]
   );
 
+  const handleConnectAccount = useCallback(
+    (next: ConnectedAccount) => {
+      setAccount(next);
+      try {
+        if (next.rememberForever) {
+          localStorage.setItem(ACCOUNT_KEY, JSON.stringify(next));
+        } else {
+          localStorage.removeItem(ACCOUNT_KEY);
+        }
+        localStorage.setItem(
+          LAST_USER_KEY,
+          JSON.stringify({ platform: next.platform, username: next.username })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      showToast(`Connected ${next.displayName} (${next.platform === 'chesscom' ? 'Chess.com' : 'Lichess'})!`);
+    },
+    [showToast]
+  );
+
+  const handleSignOut = useCallback(() => {
+    setAccount(null);
+    try {
+      localStorage.removeItem(ACCOUNT_KEY);
+    } catch {
+      // ignore
+    }
+    showToast('Signed out.');
+  }, [showToast]);
+
   const handleTrySamplePack = useCallback(
     async (mode: CareerScanMode) => {
       const remotes: RemoteGameSummary[] = SAMPLE_GAMES.map((s, idx) => {
@@ -540,7 +588,7 @@ export default function App() {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (importOpen || settingsOpen || view !== 'board') return;
+      if (importOpen || settingsOpen || accountOpen || view !== 'board') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -571,7 +619,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [importOpen, settingsOpen, view, retryActive, currentPly, game.moves.length, selectPly, handleToggleFocus]);
+  }, [importOpen, settingsOpen, accountOpen, view, retryActive, currentPly, game.moves.length, selectPly, handleToggleFocus]);
 
   const retryTargetMove = retryActive ? analyzedMoves[retryPlies[retryIndex] - 1] ?? null : null;
   const activeMove = retryActive
@@ -879,10 +927,45 @@ export default function App() {
             <span className="btn-label-hide-md">Player Review</span>
           </button>
 
-          <button type="button" className="btn" onClick={() => setImportOpen(true)}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setImportAutoFetch(Boolean(account));
+              setImportOpen(true);
+            }}
+          >
             <FolderOpen size={14} />
             <span className="btn-label-hide-md">Import</span>
           </button>
+
+          {account ? (
+            <button
+              type="button"
+              className="account-pill"
+              onClick={() => setAccountOpen(true)}
+              title={`Signed in as ${account.displayName} (${account.platform === 'chesscom' ? 'Chess.com' : 'Lichess'})`}
+            >
+              {account.avatarUrl ? (
+                <img src={account.avatarUrl} alt="" className="account-pill-avatar" />
+              ) : (
+                <span className="account-pill-avatar">
+                  {account.displayName.charAt(0).toUpperCase()}
+                </span>
+              )}
+              <span className="btn-label-hide-md">{account.displayName}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setAccountOpen(true)}
+              title="Connect your Chess.com or Lichess username permanently"
+            >
+              <User size={14} />
+              <span className="btn-label-hide-md">Sign In</span>
+            </button>
+          )}
 
           {view === 'board' &&
             (!isAnalyzing ? (
@@ -954,8 +1037,8 @@ export default function App() {
           scanGameTotal={careerGameTotal}
           scanGameFraction={careerGameFraction}
           scanError={careerError}
-          defaultUsername={lastPlayer.username}
-          defaultPlatform={lastPlayer.platform}
+          defaultUsername={account?.username || lastPlayer.username}
+          defaultPlatform={account?.platform || lastPlayer.platform}
           hasGeminiKey={Boolean(settings.geminiApiKey.trim())}
           aiSummaryLoading={careerAiLoading}
           aiSummaryError={careerAiError}
@@ -1196,9 +1279,34 @@ export default function App() {
       )}
 
       {/* Modals */}
+      <AccountModal
+        open={accountOpen}
+        account={account}
+        onClose={() => setAccountOpen(false)}
+        onConnect={handleConnectAccount}
+        onSignOut={handleSignOut}
+        onOpenMyGames={() => {
+          setImportAutoFetch(true);
+          setImportOpen(true);
+        }}
+        onStartMyReview={(acct) => {
+          setView('career');
+          void handleStartCareerScan({
+            platform: acct.platform,
+            username: acct.username,
+            count: 10,
+            mode: 'deep_hybrid',
+          });
+        }}
+      />
       <ImportModal
         open={importOpen}
-        onClose={() => setImportOpen(false)}
+        account={account}
+        autoFetchAccount={importAutoFetch}
+        onClose={() => {
+          setImportOpen(false);
+          setImportAutoFetch(false);
+        }}
         onLoadGame={handleLoadGame}
       />
       <SettingsModal

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Search, X } from 'lucide-react';
-import type { LoadedGame, RemoteGameSummary, Side } from '../types/chess';
+import type { ConnectedAccount, LoadedGame, RemoteGameSummary, Side } from '../types/chess';
 import {
   fetchChessComGames,
   fetchLichessGameByUrl,
@@ -11,13 +11,21 @@ import { SAMPLE_GAMES } from '../data/sampleGames';
 
 interface ImportModalProps {
   open: boolean;
+  account?: ConnectedAccount | null;
+  autoFetchAccount?: boolean;
   onClose: () => void;
   onLoadGame: (game: LoadedGame, orientation?: Side) => void;
 }
 
 type ImportTab = 'pgn' | 'chesscom' | 'lichess' | 'samples';
 
-export function ImportModal({ open, onClose, onLoadGame }: ImportModalProps) {
+export function ImportModal({
+  open,
+  account,
+  autoFetchAccount,
+  onClose,
+  onLoadGame,
+}: ImportModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [tab, setTab] = useState<ImportTab>('pgn');
   const [pgnText, setPgnText] = useState('');
@@ -33,11 +41,29 @@ export function ImportModal({ open, onClose, onLoadGame }: ImportModalProps) {
     if (!dialog) return;
     if (open && !dialog.open) {
       setError(null);
+      if (account) {
+        if (account.platform === 'chesscom') setChessComUser(account.username);
+        else setLichessUser(account.username);
+        if (autoFetchAccount) {
+          setTab(account.platform);
+          setSearchedUser(account.username.trim().toLowerCase());
+          setRemoteGames([]);
+          setLoading(true);
+          const fetcher =
+            account.platform === 'chesscom' ? fetchChessComGames : fetchLichessGames;
+          fetcher(account.username, 15)
+            .then((list) => setRemoteGames(list))
+            .catch((err) =>
+              setError(err instanceof Error ? err.message : 'Could not fetch games.')
+            )
+            .finally(() => setLoading(false));
+        }
+      }
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open]);
+  }, [open, account, autoFetchAccount]);
 
   // Light-dismiss fallback for browsers without closedby support (Safari)
   useEffect(() => {
