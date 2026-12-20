@@ -184,6 +184,14 @@ export function ChessBoardView({
       drawable: {
         enabled: true,
         autoShapes: shapes,
+        brushes: {
+          green: { key: 'g', color: '#81b64c', opacity: 0.92, lineWidth: 10 },
+          red: { key: 'r', color: '#dc2626', opacity: 0.9, lineWidth: 10 },
+          deepRed: { key: 'dr', color: '#991b1b', opacity: 0.95, lineWidth: 11 },
+          lightRed: { key: 'lr', color: '#f87171', opacity: 0.88, lineWidth: 10 },
+          yellow: { key: 'y', color: '#f7c631', opacity: 0.9, lineWidth: 10 },
+          blue: { key: 'b', color: '#26c2a3', opacity: 0.9, lineWidth: 10 },
+        },
       },
       highlight: {
         lastMove: true,
@@ -283,7 +291,12 @@ export function ChessBoardView({
             </div>
           )}
 
-          <div ref={frameRef} className={`board-frame theme-${theme}`}>
+          <div
+            ref={frameRef}
+            className={`board-frame theme-${theme}${
+              badgeMove ? ` verdict-${badgeMove.classification}` : ''
+            }`}
+          >
             <div ref={hostRef} className="cg-host" />
             {badgePos && badgeMeta && badgeMove && (
               <div

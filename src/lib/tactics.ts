@@ -658,7 +658,7 @@ export function buildAnalyzedMove(params: {
     arrows.push({
       orig: refutationLineUci[0].slice(0, 2),
       dest: refutationLineUci[0].slice(2, 4),
-      brush: 'red',
+      brush: classification === 'blunder' ? 'deepRed' : classification === 'mistake' ? 'lightRed' : 'yellow',
     });
   } else if (classification === 'brilliant' || classification === 'great' || classification === 'best') {
     arrows.push({

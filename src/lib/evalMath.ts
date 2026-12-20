@@ -215,15 +215,15 @@ export const CLASS_META: Record<
   mistake: {
     label: 'Mistake',
     symbol: '?',
-    color: '#ffa459',
-    bg: 'rgba(255, 164, 89, 0.2)',
+    color: '#f87171',
+    bg: 'rgba(248, 113, 113, 0.22)',
     shortLabel: '?',
   },
   blunder: {
     label: 'Blunder',
     symbol: '??',
-    color: '#fa412d',
-    bg: 'rgba(250, 65, 45, 0.22)',
+    color: '#b91c1c',
+    bg: 'rgba(185, 28, 28, 0.30)',
     shortLabel: '??',
   },
 };

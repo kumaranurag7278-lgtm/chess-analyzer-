@@ -402,7 +402,12 @@ export default function App() {
               {
                 orig: lastM[0],
                 dest: lastM[1],
-                brush: previewLineKind === 'best' ? ('green' as const) : ('red' as const),
+                brush:
+                  previewLineKind === 'best'
+                    ? ('green' as const)
+                    : activeMove.classification === 'blunder'
+                    ? ('deepRed' as const)
+                    : ('lightRed' as const),
               },
             ]
           : [],

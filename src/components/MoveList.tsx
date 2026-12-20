@@ -56,7 +56,11 @@ export function MoveList({ game, analyzedMoves, currentPly, onSelectPly }: MoveL
         {showBadge && meta && (
           <span
             className="move-dot"
-            style={{ backgroundColor: meta.bg, color: meta.color }}
+            style={
+              analyzed.classification === 'blunder' || analyzed.classification === 'mistake'
+                ? { backgroundColor: meta.color, color: '#ffffff' }
+                : { backgroundColor: meta.bg, color: meta.color }
+            }
             title={meta.label}
           >
             {meta.shortLabel}

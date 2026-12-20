@@ -542,6 +542,34 @@ dialog::backdrop {
   background-color: rgba(246, 246, 105, 0.5);
 }
 
+/* Color-coded move verdict highlights on the played move's squares */
+.board-frame.verdict-best cg-board square.last-move,
+.board-frame.verdict-excellent cg-board square.last-move {
+  background-color: rgba(129, 182, 76, 0.52);
+}
+
+.board-frame.verdict-great cg-board square.last-move {
+  background-color: rgba(92, 139, 176, 0.5);
+}
+
+.board-frame.verdict-brilliant cg-board square.last-move {
+  background-color: rgba(38, 194, 163, 0.52);
+}
+
+.board-frame.verdict-inaccuracy cg-board square.last-move {
+  background-color: rgba(247, 198, 49, 0.45);
+}
+
+/* Light red for mistakes */
+.board-frame.verdict-mistake cg-board square.last-move {
+  background-color: rgba(248, 113, 113, 0.44);
+}
+
+/* Deep red for blunders */
+.board-frame.verdict-blunder cg-board square.last-move {
+  background-color: rgba(153, 27, 27, 0.58);
+}
+
 .theme-green cg-board square.selected,
 .theme-wood cg-board square.selected,
 .theme-slate cg-board square.selected {

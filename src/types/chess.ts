@@ -92,7 +92,7 @@ export interface AnalyzedMove {
   headline: string;
   explanation: string;
   betterExplanation?: string;
-  arrows: Array<{ orig: string; dest: string; brush: 'green' | 'red' | 'yellow' | 'blue' }>;
+  arrows: Array<{ orig: string; dest: string; brush: 'green' | 'red' | 'deepRed' | 'lightRed' | 'yellow' | 'blue' }>;
   highlights: Array<{ square: string; brush: 'green' | 'red' | 'yellow' | 'blue' }>;
   aiExplanation?: string;
   isCritical: boolean;

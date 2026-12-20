@@ -261,7 +261,12 @@ export function CoachPanel({
             {sideName} played ({move.moveNumber}
             {move.side === 'w' ? '.' : '...'})
           </div>
-          <div className="compare-move" style={{ color: meta.color }}>
+          <div
+            className="compare-move"
+            style={{
+              color: move.classification === 'blunder' ? '#ef4444' : meta.color,
+            }}
+          >
             {move.san}
           </div>
         </div>
