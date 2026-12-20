@@ -40,8 +40,8 @@ interface CoachPanelProps {
 }
 
 const VERDICT_PHRASE: Record<AnalyzedMove['classification'], string> = {
-  brilliant: 'is brilliant!!',
-  great: 'is a great move!',
+  brilliant: 'is brilliant',
+  great: 'is a great move',
   best: 'is the best move',
   excellent: 'is an excellent move',
   good: 'is a good move',

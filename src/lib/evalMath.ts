@@ -59,13 +59,56 @@ export function moveAccuracyFromWinLoss(winLoss: number): number {
 }
 
 /**
- * Aggregate per-move accuracy scores cleanly.
+ * Aggregate per-move accuracy scores using Lichess's method:
+ * blend of the sliding-window volatility-weighted mean and the harmonic mean.
  */
 export function aggregateAccuracy(moveWinLosses: number[]): number {
   if (moveWinLosses.length === 0) return 100;
   const scores = moveWinLosses.map(moveAccuracyFromWinLoss);
-  const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-  return Math.round(avg * 10) / 10;
+  const n = scores.length;
+
+  if (n === 1) {
+    return Math.round(scores[0] * 10) / 10;
+  }
+
+  // Sliding-window volatility weights based on per-move accuracy std dev, clamped to [0.5, 12]
+  const windowSize = Math.min(n, Math.max(2, Math.min(8, Math.round(n / 10))));
+  const half = Math.floor(windowSize / 2);
+
+  let weightedSum = 0;
+  let weightTotal = 0;
+
+  for (let i = 0; i < n; i++) {
+    const start = Math.max(0, Math.min(n - windowSize, i - half));
+    const end = start + windowSize;
+    let sum = 0;
+    for (let j = start; j < end; j++) {
+      sum += scores[j];
+    }
+    const mean = sum / windowSize;
+    let varianceSum = 0;
+    for (let j = start; j < end; j++) {
+      const diff = scores[j] - mean;
+      varianceSum += diff * diff;
+    }
+    const stdDev = Math.sqrt(varianceSum / windowSize);
+    const weight = Math.max(0.5, Math.min(12, stdDev));
+
+    weightedSum += scores[i] * weight;
+    weightTotal += weight;
+  }
+
+  const volatilityWeightedMean = weightTotal > 0 ? weightedSum / weightTotal : 0;
+
+  // Harmonic mean penalizes severe single-move blunders more strongly than a plain average
+  let invSum = 0;
+  for (let i = 0; i < n; i++) {
+    invSum += 1 / Math.max(scores[i], 1e-6);
+  }
+  const harmonicMean = invSum > 0 ? n / invSum : 0;
+
+  const blended = (volatilityWeightedMean + harmonicMean) / 2;
+  return Math.round(Math.max(0, Math.min(100, blended)) * 10) / 10;
 }
 
 /**

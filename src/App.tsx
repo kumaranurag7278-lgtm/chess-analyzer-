@@ -888,7 +888,6 @@ export default function App() {
             <Crown size={16} strokeWidth={2.5} />
           </div>
           <span>ChessLens</span>
-          <span className="brand-sub">Free</span>
         </div>
 
         <div className="topbar-center">
@@ -911,7 +910,7 @@ export default function App() {
           ) : (
             <div className="game-title">
               <TrendingUp size={14} color="#81b64c" />
-              <span>Multi-Game Deep Player Review</span>
+              <span>Player Review</span>
             </div>
           )}
         </div>

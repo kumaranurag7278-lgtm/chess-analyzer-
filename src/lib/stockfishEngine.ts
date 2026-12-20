@@ -21,6 +21,9 @@ export class StockfishAnalyzer {
   private currentMultiPv = 2;
   private cancelled = false;
   private currentListener: ((line: string) => void) | null = null;
+  private activeSearchId = 0;
+  private pendingStopPromise: Promise<void> | null = null;
+  private resolvePendingStop: (() => void) | null = null;
 
   async init(): Promise<void> {
     if (this.worker && this.ready) return;
@@ -38,7 +41,7 @@ export class StockfishAnalyzer {
           worker.postMessage('setoption name Hash value 32');
           this.currentMultiPv = 2;
           worker.postMessage('isready');
-        } else if (line === 'readyok') {
+        } else if (line === 'readyok' && !this.ready) {
           clearTimeout(timeout);
           this.ready = true;
           resolve();
@@ -75,9 +78,23 @@ export class StockfishAnalyzer {
     });
   }
 
+  private clearPendingStop(): void {
+    const resolve = this.resolvePendingStop;
+    this.resolvePendingStop = null;
+    this.pendingStopPromise = null;
+    resolve?.();
+  }
+
+  private async waitForPendingStop(): Promise<void> {
+    if (!this.pendingStopPromise) return;
+    await this.pendingStopPromise;
+    await this.syncReady();
+  }
+
   async setMultiPv(count: 1 | 2): Promise<void> {
     await this.init();
     if (this.currentMultiPv === count) return;
+    await this.waitForPendingStop();
     this.worker!.postMessage('stop');
     await this.syncReady();
     this.worker!.postMessage(`setoption name MultiPV value ${count}`);
@@ -95,11 +112,32 @@ export class StockfishAnalyzer {
 
   cancel(): void {
     this.cancelled = true;
-    this.worker?.postMessage('stop');
+    this.activeSearchId++;
+    if (this.worker && !this.pendingStopPromise) {
+      this.pendingStopPromise = new Promise<void>((resolve) => {
+        const stopTimeout = setTimeout(() => {
+          this.clearPendingStop();
+        }, 4000);
+        this.resolvePendingStop = () => {
+          clearTimeout(stopTimeout);
+          resolve();
+        };
+      });
+      this.currentListener = (line: string) => {
+        if (line.startsWith('bestmove ')) {
+          this.currentListener = null;
+          this.clearPendingStop();
+        }
+      };
+      this.worker.postMessage('stop');
+    }
   }
 
   dispose(): void {
     this.cancelled = true;
+    this.activeSearchId++;
+    this.currentListener = null;
+    this.clearPendingStop();
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;
@@ -112,6 +150,7 @@ export class StockfishAnalyzer {
    */
   async evaluatePosition(fen: string, depth: number, multiPv: 1 | 2 = 2): Promise<PositionAnalysis> {
     await this.init();
+    await this.waitForPendingStop();
     if (this.currentMultiPv !== multiPv) {
       await this.setMultiPv(multiPv);
     }
@@ -148,14 +187,36 @@ export class StockfishAnalyzer {
     }
 
     const pvMap = new Map<number, RawPv>();
+    const searchId = ++this.activeSearchId;
 
     const bestMoveFromEngine = await new Promise<string | null>((resolve) => {
+      let settled = false;
+
       const timeout = setTimeout(() => {
+        if (settled || searchId !== this.activeSearchId) return;
+        settled = true;
+        // Wait for the stopped search's late 'bestmove' before any subsequent search begins
+        this.pendingStopPromise = new Promise<void>((resolveStop) => {
+          const stopTimeout = setTimeout(() => {
+            this.clearPendingStop();
+          }, 4000);
+          this.resolvePendingStop = () => {
+            clearTimeout(stopTimeout);
+            resolveStop();
+          };
+        });
+        this.currentListener = (line: string) => {
+          if (line.startsWith('bestmove ')) {
+            this.currentListener = null;
+            this.clearPendingStop();
+          }
+        };
         worker.postMessage('stop');
         resolve(null);
       }, 25000);
 
       this.currentListener = (line: string) => {
+        if (settled || searchId !== this.activeSearchId) return;
         if (line.startsWith('info ') && line.includes(' pv ') && line.includes(' score ')) {
           const depthMatch = line.match(/\bdepth (\d+)/);
           const multipvMatch = line.match(/\bmultipv (\d+)/);
@@ -184,14 +245,15 @@ export class StockfishAnalyzer {
             }
           }
         } else if (line.startsWith('bestmove ')) {
+          settled = true;
           clearTimeout(timeout);
           this.currentListener = null;
+          this.clearPendingStop();
           const bm = line.split(/\s+/)[1];
           resolve(bm && bm !== '(none)' ? bm : null);
         }
       };
 
-      worker.postMessage('stop');
       worker.postMessage(`position fen ${fen}`);
       worker.postMessage(`go depth ${depth}`);
     });

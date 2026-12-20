@@ -2,21 +2,21 @@
   color-scheme: dark;
   /* Chess.com-inspired warm dark studio palette */
   --bg: #302e2b;
-  --bg-elevated: #2a2825;
+  --bg-elevated: #2c2a27;
   --bg-panel: #262421;
-  --bg-subtle: #211f1c;
-  --bg-hover: #3c3a36;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --bg-subtle: #1f1e1b;
+  --bg-hover: #383632;
+  --border: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.12);
 
-  --text: #ffffff;
-  --text-secondary: #c3c2be;
-  --text-muted: #93918c;
+  --text: #f5f5f3;
+  --text-secondary: #c9c7c2;
+  --text-muted: #9f9d97;
 
   --accent: #81b64c;
-  --accent-hover: #95cb5e;
+  --accent-hover: #91c65b;
   --accent-dark: #4f7b27;
-  --accent-soft: rgba(129, 182, 76, 0.18);
+  --accent-soft: rgba(129, 182, 76, 0.15);
 
   --danger: #fa412d;
   --warning: #ffa459;
@@ -24,10 +24,10 @@
   --info: #5c8bb0;
   --cyan: #26c2a3;
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 12px;
-  --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.55);
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.5);
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
@@ -66,6 +66,28 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.player-acc,
+.player-elo,
+.eval-pill,
+.acc-score,
+.kpi-value,
+.move-num,
+.move-cell,
+.bucket-count,
+.reel-counter,
+.career-table .num,
+.breakdown-table .num {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Custom thin scrollbars with legacy WebKit fallback */
@@ -246,7 +268,7 @@ dialog::backdrop {
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
-  box-shadow: 0 3px 0 var(--accent-dark);
+  box-shadow: 0 2px 0 var(--accent-dark);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -257,7 +279,7 @@ dialog::backdrop {
 
 .btn-primary:active:not(:disabled) {
   box-shadow: 0 1px 0 var(--accent-dark);
-  transform: translateY(2px);
+  transform: translateY(1px);
 }
 
 .btn-danger {
@@ -862,7 +884,6 @@ dialog::backdrop {
 
 .compare-box {
   background: var(--bg-subtle);
-  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 9px 11px;
 }
@@ -883,8 +904,8 @@ dialog::backdrop {
 }
 
 .better-box {
-  background: rgba(129, 182, 76, 0.12);
-  border: 1px solid rgba(129, 182, 76, 0.35);
+  background: rgba(129, 182, 76, 0.11);
+  border-left: 3px solid var(--accent);
   border-radius: var(--radius-sm);
   padding: 10px 12px;
   font-size: 0.84rem;
@@ -894,7 +915,6 @@ dialog::backdrop {
 
 .line-box {
   background: var(--bg-subtle);
-  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 10px 11px;
   display: flex;
@@ -1828,10 +1848,9 @@ dialog::backdrop {
 
 .proof-card {
   display: flex;
-  gap: 12px;
+  gap: 14px;
   align-items: flex-start;
   background: var(--bg-subtle);
-  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 12px;
 }
@@ -1895,11 +1914,11 @@ dialog::backdrop {
 
 .proof-fix {
   font-size: 0.79rem;
-  background: rgba(129, 182, 76, 0.12);
-  border: 1px solid rgba(129, 182, 76, 0.3);
+  background: rgba(129, 182, 76, 0.1);
+  border-left: 2px solid var(--accent);
   color: #e4f2d5;
-  padding: 6px 9px;
-  border-radius: 5px;
+  padding: 6px 10px;
+  border-radius: 4px;
 }
 
 .proof-actions {

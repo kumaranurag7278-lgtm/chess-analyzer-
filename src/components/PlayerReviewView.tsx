@@ -186,7 +186,7 @@ export function PlayerReviewView({
           <div className="proof-actions">
             <button
               type="button"
-              className="btn btn-sm btn-primary"
+              className="btn btn-sm"
               disabled={!gameSummary}
               onClick={() => gameSummary && onOpenGameAtPly(gameSummary.bundle, p.ply, p.userSide)}
             >
@@ -348,21 +348,20 @@ export function PlayerReviewView({
                 justifyContent: 'space-between',
                 gap: 14,
                 flexWrap: 'wrap',
-                background: 'linear-gradient(135deg, rgba(129, 182, 76, 0.2), rgba(38, 36, 33, 0.95))',
-                borderColor: 'rgba(129, 182, 76, 0.5)',
+                borderLeft: '3px solid #81b64c',
               }}
             >
               <div>
-                <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>
-                  Guided Mistakes Walkthrough Ready
+                <div style={{ fontWeight: 700, fontSize: '1rem' }}>
+                  Mistakes Walkthrough Ready
                 </div>
-                <div className="hint-text" style={{ color: '#e4f2d5', marginTop: 2 }}>
-                  Skip the filler moves—watch ONLY your biggest mistakes across {report.games.length}{' '}
-                  games played out on the big board with punishment &amp; fix.
+                <div className="hint-text" style={{ color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Watch only your biggest mistakes across {report.games.length} games, with the
+                  punishment and best move on the main board.
                 </div>
               </div>
               <button type="button" className="btn btn-primary" onClick={onStartReel}>
-                <Play size={15} fill="currentColor" />
+                <Play size={14} fill="currentColor" />
                 Play Mistakes Walkthrough
               </button>
             </div>
@@ -508,7 +507,7 @@ export function PlayerReviewView({
                               {targetGame && fix.targetPly && (
                                 <button
                                   type="button"
-                                  className="btn btn-sm btn-primary"
+                                  className="btn btn-sm"
                                   onClick={() =>
                                     onOpenGameAtPly(targetGame.bundle, fix.targetPly!, targetGame.userSide)
                                   }
@@ -760,7 +759,7 @@ export function PlayerReviewView({
                         )}
                         <button
                           type="button"
-                          className="btn btn-sm btn-primary"
+                          className="btn btn-sm"
                           onClick={() =>
                             onOpenGameAtPly(
                               g.bundle,
