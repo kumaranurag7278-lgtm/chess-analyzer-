@@ -9,7 +9,6 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  Copy,
   Eye,
   EyeOff,
   FlipVertical2,
@@ -60,7 +59,7 @@ interface ChessBoardViewProps {
   onToggleArrows: () => void;
   onToggleFocus: () => void;
   onToggleFullscreen: () => void;
-  onCopyPgn: () => void;
+  onCopyPgn?: () => void;
 }
 
 const FILES = 'abcdefgh';
@@ -130,7 +129,6 @@ export function ChessBoardView({
   onToggleArrows,
   onToggleFocus,
   onToggleFullscreen,
-  onCopyPgn,
 }: ChessBoardViewProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -420,15 +418,6 @@ export function ChessBoardView({
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
             >
               {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-            </button>
-            <button
-              type="button"
-              className="ctrl-btn"
-              onClick={onCopyPgn}
-              title="Copy PGN"
-              aria-label="Copy PGN to clipboard"
-            >
-              <Copy size={15} />
             </button>
           </div>
         </div>

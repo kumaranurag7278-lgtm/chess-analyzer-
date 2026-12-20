@@ -61,7 +61,7 @@ export function EvalGraph({
         role="img"
         aria-label="Evaluation win probability chart"
       >
-        <rect x="0" y="0" width={width} height={height} fill="#3d3a35" rx="4" />
+        <rect x="0" y="0" width={width} height={height} fill="#16161b" rx="4" />
         <path d={areaPath} fill="#f4f4f2" fillOpacity="0.92" />
         <line
           x1="0"

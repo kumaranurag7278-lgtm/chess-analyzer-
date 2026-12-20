@@ -3,13 +3,9 @@ import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import {
   BarChart3,
   Crown,
-  Eye,
-  EyeOff,
   FolderOpen,
   ListOrdered,
-  Maximize2,
   MessageSquareText,
-  Minimize2,
   Settings,
   Sparkles,
   Square as StopIcon,
@@ -918,7 +914,7 @@ export default function App() {
         <div className="topbar-actions">
           <button
             type="button"
-            className={`btn ${view === 'career' || view === 'reel' ? 'btn-active' : ''}`}
+            className={`btn btn-ghost ${view === 'career' || view === 'reel' ? 'btn-active' : ''}`}
             onClick={() => setView((v) => (v === 'board' ? 'career' : 'board'))}
             title="Watch a guided walkthrough of your biggest mistakes across your last 5–15 games"
           >
@@ -928,7 +924,7 @@ export default function App() {
 
           <button
             type="button"
-            className="btn"
+            className="btn btn-ghost"
             onClick={() => {
               setImportAutoFetch(Boolean(account));
               setImportOpen(true);
@@ -937,6 +933,19 @@ export default function App() {
             <FolderOpen size={14} />
             <span className="btn-label-hide-md">Import</span>
           </button>
+
+          {view === 'board' &&
+            (!isAnalyzing ? (
+              <button type="button" className="btn btn-primary" onClick={handleStartAnalyze}>
+                <Sparkles size={14} />
+                <span>{analyzedMoves.length > 0 ? 'Re-Analyze' : 'Analyze'}</span>
+              </button>
+            ) : (
+              <button type="button" className="btn btn-danger" onClick={handleCancelAnalyze}>
+                <StopIcon size={12} fill="currentColor" />
+                Stop ({progressPct}%)
+              </button>
+            ))}
 
           {account ? (
             <button
@@ -957,7 +966,7 @@ export default function App() {
           ) : (
             <button
               type="button"
-              className="btn"
+              className="btn btn-ghost"
               onClick={() => setAccountOpen(true)}
               title="Connect your Chess.com or Lichess username permanently"
             >
@@ -966,44 +975,9 @@ export default function App() {
             </button>
           )}
 
-          {view === 'board' &&
-            (!isAnalyzing ? (
-              <button type="button" className="btn btn-primary" onClick={handleStartAnalyze}>
-                <Sparkles size={14} />
-                <span>{analyzedMoves.length > 0 ? 'Re-Analyze' : 'Analyze'}</span>
-              </button>
-            ) : (
-              <button type="button" className="btn btn-danger" onClick={handleCancelAnalyze}>
-                <StopIcon size={12} fill="currentColor" />
-                Stop ({progressPct}%)
-              </button>
-            ))}
-
-          {view === 'board' && (
-            <button
-              type="button"
-              className={`btn btn-icon ${focusMode ? 'btn-active' : ''}`}
-              onClick={handleToggleFocus}
-              title={focusMode ? 'Exit Focus Mode (Z)' : 'Focus Mode (Z)'}
-              aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
-            >
-              {focusMode ? <EyeOff size={15} /> : <Eye size={15} />}
-            </button>
-          )}
-
           <button
             type="button"
-            className={`btn btn-icon ${isFullscreen ? 'btn-active' : ''}`}
-            onClick={handleToggleFullscreen}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-          >
-            {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-icon"
+            className="btn btn-ghost btn-icon"
             onClick={() => setSettingsOpen(true)}
             aria-label="Open settings"
             title="Settings"

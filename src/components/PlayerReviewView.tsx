@@ -191,16 +191,16 @@ export function PlayerReviewView({
               onClick={() => gameSummary && onOpenGameAtPly(gameSummary.bundle, p.ply, p.userSide)}
             >
               <ExternalLink size={13} />
-              Open Game (Move {p.moveNumber})
+              Open Game
             </button>
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm btn-ghost"
               disabled={!gameSummary}
               onClick={() => gameSummary && onRetryProof(gameSummary.bundle, p.ply, p.userSide)}
             >
               <Target size={13} />
-              Retry Position
+              Retry
             </button>
           </div>
         </div>
@@ -514,15 +514,6 @@ export function PlayerReviewView({
                                 >
                                   See Proof Position
                                   <ArrowRight size={13} />
-                                </button>
-                              )}
-                              {fix.patternKind && (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  onClick={() => setTab('proofs')}
-                                >
-                                  All Proofs
                                 </button>
                               )}
                             </div>
