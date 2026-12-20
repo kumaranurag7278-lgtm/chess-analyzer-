@@ -1,0 +1,211 @@
+import { Chess } from 'chess.js';
+import type { EngineLine, LoadedGame, PositionAnalysis } from '../types/chess';
+import { scoreToWhiteWinChance } from './evalMath';
+import { uciLineToSan } from './tactics';
+
+interface RawPv {
+  multipv: number;
+  depth: number;
+  scoreCp: number | null;
+  scoreMate: number | null;
+  pv: string[];
+}
+
+/**
+ * Clean Web Worker wrapper around Stockfish 19 lite-single WASM.
+ * Evaluates positions sequentially with MultiPV = 2 and normalizes all scores to White's perspective.
+ */
+export class StockfishAnalyzer {
+  private worker: Worker | null = null;
+  private ready = false;
+  private cancelled = false;
+  private currentListener: ((line: string) => void) | null = null;
+
+  async init(): Promise<void> {
+    if (this.worker && this.ready) return;
+
+    this.worker = new Worker('/stockfish/stockfish-19-lite-single.js');
+
+    await new Promise<void>((resolve, reject) => {
+      const worker = this.worker!;
+      const timeout = setTimeout(() => reject(new Error('Stockfish engine timed out while loading.')), 15000);
+
+      worker.onmessage = (e: MessageEvent) => {
+        const line = typeof e.data === 'string' ? e.data : String(e.data ?? '');
+        if (line === 'uciok') {
+          worker.postMessage('setoption name MultiPV value 2');
+          worker.postMessage('setoption name Hash value 32');
+          worker.postMessage('isready');
+        } else if (line === 'readyok') {
+          clearTimeout(timeout);
+          this.ready = true;
+          resolve();
+        } else if (this.currentListener) {
+          this.currentListener(line);
+        }
+      };
+
+      worker.onerror = (err) => {
+        clearTimeout(timeout);
+        reject(new Error(`Stockfish Worker error: ${err.message || 'failed to load WASM'}`));
+      };
+
+      worker.postMessage('uci');
+    });
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    this.worker?.postMessage('stop');
+  }
+
+  dispose(): void {
+    this.cancelled = true;
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+      this.ready = false;
+    }
+  }
+
+  /**
+   * Evaluate a single FEN position at the given depth.
+   */
+  async evaluatePosition(fen: string, depth: number): Promise<PositionAnalysis> {
+    await this.init();
+    const worker = this.worker!;
+    const chess = new Chess(fen);
+    const turn = chess.turn(); // 'w' or 'b'
+
+    // Handle terminal positions (checkmate / stalemate / draw) instantly without querying Stockfish
+    if (chess.isGameOver()) {
+      let scoreCpWhite: number | null = 0;
+      let scoreMateWhite: number | null = null;
+      if (chess.isCheckmate()) {
+        // White was checkmated if turn === 'w' (Black wins -> winWhite = 0), else White wins -> winWhite = 100
+        const winWhite = turn === 'w' ? 0 : 100;
+        return {
+          fen,
+          lines: [],
+          bestMoveUci: null,
+          bestMoveSan: null,
+          winChanceWhite: winWhite,
+          scoreCpWhite: null,
+          scoreMateWhite: 0,
+        };
+      }
+      return {
+        fen,
+        lines: [],
+        bestMoveUci: null,
+        bestMoveSan: null,
+        winChanceWhite: 50,
+        scoreCpWhite,
+        scoreMateWhite,
+      };
+    }
+
+    const pvMap = new Map<number, RawPv>();
+
+    const bestMoveFromEngine = await new Promise<string | null>((resolve) => {
+      const timeout = setTimeout(() => {
+        worker.postMessage('stop');
+        resolve(null);
+      }, 25000);
+
+      this.currentListener = (line: string) => {
+        if (line.startsWith('info ') && line.includes(' pv ') && line.includes(' score ')) {
+          const depthMatch = line.match(/\bdepth (\d+)/);
+          const multipvMatch = line.match(/\bmultipv (\d+)/);
+          const cpMatch = line.match(/\bscore cp (-?\d+)/);
+          const mateMatch = line.match(/\bscore mate (-?\d+)/);
+          const pvMatch = line.match(/\bpv (.+)$/);
+
+          if (pvMatch) {
+            const multipv = multipvMatch ? parseInt(multipvMatch[1], 10) : 1;
+            const d = depthMatch ? parseInt(depthMatch[1], 10) : 0;
+            const existing = pvMap.get(multipv);
+            if (!existing || d >= existing.depth) {
+              // Convert engine side-to-move score to White's perspective
+              const rawCp = cpMatch ? parseInt(cpMatch[1], 10) : null;
+              const rawMate = mateMatch ? parseInt(mateMatch[1], 10) : null;
+              const scoreCp = rawCp !== null ? (turn === 'w' ? rawCp : -rawCp) : null;
+              const scoreMate = rawMate !== null ? (turn === 'w' ? rawMate : -rawMate) : null;
+
+              pvMap.set(multipv, {
+                multipv,
+                depth: d,
+                scoreCp,
+                scoreMate,
+                pv: pvMatch[1].trim().split(/\s+/).slice(0, 8),
+              });
+            }
+          }
+        } else if (line.startsWith('bestmove ')) {
+          clearTimeout(timeout);
+          this.currentListener = null;
+          const bm = line.split(/\s+/)[1];
+          resolve(bm && bm !== '(none)' ? bm : null);
+        }
+      };
+
+      worker.postMessage('stop');
+      worker.postMessage(`position fen ${fen}`);
+      worker.postMessage(`go depth ${depth}`);
+    });
+
+    const lines: EngineLine[] = Array.from(pvMap.values())
+      .sort((a, b) => a.multipv - b.multipv)
+      .map((raw) => ({
+        pv: raw.pv,
+        sanPv: uciLineToSan(fen, raw.pv),
+        scoreCp: raw.scoreCp,
+        scoreMate: raw.scoreMate,
+        winChance: scoreToWhiteWinChance(raw.scoreCp, raw.scoreMate),
+        depth: raw.depth,
+      }));
+
+    const top = lines[0];
+    const bestMoveUci = top?.pv[0] ?? bestMoveFromEngine;
+    const bestMoveSan = top?.sanPv[0] ?? (bestMoveUci ? uciLineToSan(fen, [bestMoveUci])[0] ?? null : null);
+
+    return {
+      fen,
+      lines,
+      bestMoveUci,
+      bestMoveSan,
+      winChanceWhite: top ? top.winChance : 50,
+      scoreCpWhite: top ? top.scoreCp : 0,
+      scoreMateWhite: top ? top.scoreMate : null,
+    };
+  }
+
+  /**
+   * Analyze every position in a loaded game (starting position + after each move).
+   */
+  async analyzeGame(
+    game: LoadedGame,
+    depth: number,
+    onProgress: (done: number, total: number, lastEval?: PositionAnalysis) => void
+  ): Promise<PositionAnalysis[]> {
+    this.cancelled = false;
+    await this.init();
+
+    const worker = this.worker!;
+    worker.postMessage('ucinewgame');
+
+    const total = game.fens.length;
+    const results: PositionAnalysis[] = [];
+
+    for (let i = 0; i < total; i++) {
+      if (this.cancelled) {
+        throw new Error('Analysis cancelled');
+      }
+      const ev = await this.evaluatePosition(game.fens[i], depth);
+      results.push(ev);
+      onProgress(i + 1, total, ev);
+    }
+
+    return results;
+  }
+}
