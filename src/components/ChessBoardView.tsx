@@ -10,7 +10,11 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Copy,
+  Eye,
+  EyeOff,
   FlipVertical2,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Route,
@@ -45,6 +49,8 @@ interface ChessBoardViewProps {
   canGoBack: boolean;
   canGoForward: boolean;
   isPlaying: boolean;
+  focusMode: boolean;
+  isFullscreen: boolean;
   onFirst: () => void;
   onPrev: () => void;
   onTogglePlay: () => void;
@@ -52,6 +58,8 @@ interface ChessBoardViewProps {
   onLast: () => void;
   onFlip: () => void;
   onToggleArrows: () => void;
+  onToggleFocus: () => void;
+  onToggleFullscreen: () => void;
   onCopyPgn: () => void;
 }
 
@@ -62,9 +70,11 @@ function getSquarePercent(sq: string, orientation: Side): { left: string; top: s
   const r = parseInt(sq[1], 10) - 1;
   const col = orientation === 'w' ? f : 7 - f;
   const row = orientation === 'w' ? 7 - r : r;
+  const left = Math.min(96.5, Math.max(3.5, (col + 0.9) * 12.5));
+  const top = Math.min(96.5, Math.max(3.5, (row + 0.12) * 12.5));
   return {
-    left: `${(col + 0.84) * 12.5}%`,
-    top: `${(row + 0.16) * 12.5}%`,
+    left: `${left}%`,
+    top: `${top}%`,
   };
 }
 
@@ -78,6 +88,11 @@ function computeDests(fen: string): Map<Key, Key[]> {
     dests.set(m.from as Key, arr);
   }
   return dests;
+}
+
+function initialOf(name: string): string {
+  const ch = name.trim().charAt(0).toUpperCase();
+  return ch || '?';
 }
 
 export function ChessBoardView({
@@ -104,6 +119,8 @@ export function ChessBoardView({
   canGoBack,
   canGoForward,
   isPlaying,
+  focusMode,
+  isFullscreen,
   onFirst,
   onPrev,
   onTogglePlay,
@@ -111,8 +128,11 @@ export function ChessBoardView({
   onLast,
   onFlip,
   onToggleArrows,
+  onToggleFocus,
+  onToggleFullscreen,
   onCopyPgn,
 }: ChessBoardViewProps) {
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
   const onUserMoveRef = useRef(onUserMove);
@@ -145,14 +165,13 @@ export function ChessBoardView({
       fen,
       orientation: orientation === 'w' ? 'white' : 'black',
       coordinates: true,
-      animation: { enabled: true, duration: 180 },
+      animation: { enabled: true, duration: 160 },
       movable: {
         free: false,
         color: interactiveMode ? turnColor : undefined,
         dests: interactiveMode ? computeDests(fen) : new Map(),
         events: {
           after: (orig, dest) => {
-            // Auto-promote to queen unless retry expects something else (UI prompt kept simple)
             const c = new Chess(fen);
             const piece = c.get(orig as Square);
             const isPromo =
@@ -174,7 +193,16 @@ export function ChessBoardView({
       check: inCheck,
     });
 
+    // Keep Chessground crisp whenever viewport, Focus Mode, or Fullscreen resizes the board
+    const observer = new ResizeObserver(() => {
+      cgRef.current?.redrawAll();
+    });
+    if (frameRef.current) {
+      observer.observe(frameRef.current);
+    }
+
     return () => {
+      observer.disconnect();
       cgRef.current?.destroy();
       cgRef.current = null;
     };
@@ -202,6 +230,12 @@ export function ChessBoardView({
     });
   }, [fen, orientation, turnColor, lastMove, inCheck, interactiveMode, shapes]);
 
+  // Also redraw after layout toggle transitions
+  useEffect(() => {
+    const id = requestAnimationFrame(() => cgRef.current?.redrawAll());
+    return () => cancelAnimationFrame(id);
+  }, [focusMode, isFullscreen, showEvalBar]);
+
   const topPlayer =
     orientation === 'w'
       ? { name: blackName, elo: blackElo, acc: blackAcc, side: 'black' as const }
@@ -219,147 +253,171 @@ export function ChessBoardView({
 
   return (
     <div className="board-column">
-      {/* Top Player Strip */}
-      <div className="player-strip">
-        <div className="player-info">
-          <span className={`player-dot ${topPlayer.side}`} aria-hidden="true" />
-          <span className="player-name">{topPlayer.name}</span>
-          {topPlayer.elo && <span className="player-elo">({topPlayer.elo})</span>}
-        </div>
-        {topPlayer.acc !== undefined && (
-          <span className="player-acc" title="Overall accuracy">
-            {topPlayer.acc.toFixed(1)}%
-          </span>
-        )}
-      </div>
-
-      {/* Eval Bar + Chessground Board */}
-      <div className="board-row">
-        {showEvalBar && (
-          <div
-            className={`eval-bar ${orientation === 'b' ? 'flipped' : ''}`}
-            aria-label={`Position evaluation ${evalText}`}
-            title={`Eval: ${evalText} (White win chance: ${whiteWinPercent.toFixed(0)}%)`}
-          >
-            <div className="eval-fill-white" style={{ height: `${clampedWhite}%` }} />
-            <span className={`eval-label ${whiteWinning ? 'bottom' : 'top'}`}>{evalText}</span>
+      <div className={`board-stack ${showEvalBar ? '' : 'no-eval'}`}>
+        {/* Top Player Strip */}
+        <div className="player-strip">
+          <div className="player-info">
+            <span className={`player-avatar ${topPlayer.side}`} aria-hidden="true">
+              {initialOf(topPlayer.name)}
+            </span>
+            <span className="player-name">{topPlayer.name}</span>
+            {topPlayer.elo && <span className="player-elo">({topPlayer.elo})</span>}
           </div>
-        )}
-
-        <div className={`board-frame theme-${theme}`}>
-          <div ref={hostRef} className="cg-host" />
-          {badgePos && badgeMeta && badgeMove && (
-            <div
-              className="square-badge"
-              style={{
-                left: badgePos.left,
-                top: badgePos.top,
-                backgroundColor: badgeMeta.color,
-              }}
-              title={`${badgeMove.san} — ${badgeMeta.label}`}
-            >
-              {badgeMeta.symbol === '·' ? '✓' : badgeMeta.symbol}
-            </div>
+          {topPlayer.acc !== undefined && (
+            <span className="player-acc" title="Overall accuracy">
+              {topPlayer.acc.toFixed(1)}%
+            </span>
           )}
         </div>
-      </div>
 
-      {/* Bottom Player Strip */}
-      <div className="player-strip">
-        <div className="player-info">
-          <span className={`player-dot ${bottomPlayer.side}`} aria-hidden="true" />
-          <span className="player-name">{bottomPlayer.name}</span>
-          {bottomPlayer.elo && <span className="player-elo">({bottomPlayer.elo})</span>}
-        </div>
-        {bottomPlayer.acc !== undefined && (
-          <span className="player-acc" title="Overall accuracy">
-            {bottomPlayer.acc.toFixed(1)}%
-          </span>
-        )}
-      </div>
+        {/* Eval Bar + Chessground Board */}
+        <div className="board-row">
+          {showEvalBar && (
+            <div
+              className={`eval-bar ${orientation === 'b' ? 'flipped' : ''}`}
+              aria-label={`Position evaluation ${evalText}`}
+              title={`Eval: ${evalText} (White win chance: ${whiteWinPercent.toFixed(0)}%)`}
+            >
+              <div className="eval-fill-white" style={{ height: `${clampedWhite}%` }} />
+              <span className={`eval-label ${whiteWinning ? 'bottom' : 'top'}`}>{evalText}</span>
+            </div>
+          )}
 
-      {/* Playback Controls */}
-      <div className="controls-bar" role="toolbar" aria-label="Board controls">
-        <div className="controls-group">
-          <button
-            type="button"
-            className="ctrl-btn"
-            onClick={onFirst}
-            disabled={!canGoBack}
-            title="Start (Home)"
-            aria-label="Go to starting position"
-          >
-            <ChevronsLeft size={18} />
-          </button>
-          <button
-            type="button"
-            className="ctrl-btn"
-            onClick={onPrev}
-            disabled={!canGoBack}
-            title="Previous move (Left Arrow)"
-            aria-label="Previous move"
-          >
-            <ChevronLeft size={19} />
-          </button>
-          <button
-            type="button"
-            className={`ctrl-btn ${isPlaying ? 'active' : ''}`}
-            onClick={onTogglePlay}
-            title={isPlaying ? 'Pause' : 'Play through game'}
-            aria-label={isPlaying ? 'Pause playback' : 'Play through game'}
-          >
-            {isPlaying ? <Pause size={17} /> : <Play size={17} />}
-          </button>
-          <button
-            type="button"
-            className="ctrl-btn"
-            onClick={onNext}
-            disabled={!canGoForward}
-            title="Next move (Right Arrow)"
-            aria-label="Next move"
-          >
-            <ChevronRight size={19} />
-          </button>
-          <button
-            type="button"
-            className="ctrl-btn"
-            onClick={onLast}
-            disabled={!canGoForward}
-            title="End (End)"
-            aria-label="Go to final position"
-          >
-            <ChevronsRight size={18} />
-          </button>
+          <div ref={frameRef} className={`board-frame theme-${theme}`}>
+            <div ref={hostRef} className="cg-host" />
+            {badgePos && badgeMeta && badgeMove && (
+              <div
+                className="square-badge"
+                style={{
+                  left: badgePos.left,
+                  top: badgePos.top,
+                  backgroundColor: badgeMeta.color,
+                }}
+                title={`${badgeMove.san} — ${badgeMeta.label}`}
+              >
+                {badgeMeta.symbol === '·' ? '✓' : badgeMeta.symbol}
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="controls-group">
-          <button
-            type="button"
-            className={`ctrl-btn ${showArrows ? 'active' : ''}`}
-            onClick={onToggleArrows}
-            title="Toggle coaching arrows"
-            aria-label="Toggle coaching arrows"
-          >
-            <Route size={17} />
-          </button>
-          <button
-            type="button"
-            className="ctrl-btn"
-            onClick={onFlip}
-            title="Flip board (F)"
-            aria-label="Flip board orientation"
-          >
-            <FlipVertical2 size={17} />
-          </button>
-          <button
-            type="button"
-            className="ctrl-btn"
-            onClick={onCopyPgn}
-            title="Copy PGN"
-            aria-label="Copy PGN to clipboard"
-          >
-            <Copy size={16} />
-          </button>
+        {/* Bottom Player Strip */}
+        <div className="player-strip">
+          <div className="player-info">
+            <span className={`player-avatar ${bottomPlayer.side}`} aria-hidden="true">
+              {initialOf(bottomPlayer.name)}
+            </span>
+            <span className="player-name">{bottomPlayer.name}</span>
+            {bottomPlayer.elo && <span className="player-elo">({bottomPlayer.elo})</span>}
+          </div>
+          {bottomPlayer.acc !== undefined && (
+            <span className="player-acc" title="Overall accuracy">
+              {bottomPlayer.acc.toFixed(1)}%
+            </span>
+          )}
+        </div>
+
+        {/* Slim Playback & View Controls */}
+        <div className="controls-bar" role="toolbar" aria-label="Board controls">
+          <div className="controls-group">
+            <button
+              type="button"
+              className="ctrl-btn"
+              onClick={onFirst}
+              disabled={!canGoBack}
+              title="Start (Home)"
+              aria-label="Go to starting position"
+            >
+              <ChevronsLeft size={18} />
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn"
+              onClick={onPrev}
+              disabled={!canGoBack}
+              title="Previous move (Left Arrow)"
+              aria-label="Previous move"
+            >
+              <ChevronLeft size={19} />
+            </button>
+            <button
+              type="button"
+              className={`ctrl-btn ${isPlaying ? 'active' : ''}`}
+              onClick={onTogglePlay}
+              title={isPlaying ? 'Pause (Space)' : 'Play through game (Space)'}
+              aria-label={isPlaying ? 'Pause playback' : 'Play through game'}
+            >
+              {isPlaying ? <Pause size={17} /> : <Play size={17} />}
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn"
+              onClick={onNext}
+              disabled={!canGoForward}
+              title="Next move (Right Arrow)"
+              aria-label="Next move"
+            >
+              <ChevronRight size={19} />
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn"
+              onClick={onLast}
+              disabled={!canGoForward}
+              title="End (End)"
+              aria-label="Go to final position"
+            >
+              <ChevronsRight size={18} />
+            </button>
+          </div>
+
+          <div className="controls-group">
+            <button
+              type="button"
+              className={`ctrl-btn ${showArrows ? 'active' : ''}`}
+              onClick={onToggleArrows}
+              title="Toggle coaching arrows"
+              aria-label="Toggle coaching arrows"
+            >
+              <Route size={16} />
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn"
+              onClick={onFlip}
+              title="Flip board (F)"
+              aria-label="Flip board orientation"
+            >
+              <FlipVertical2 size={16} />
+            </button>
+            <button
+              type="button"
+              className={`ctrl-btn ${focusMode ? 'active' : ''}`}
+              onClick={onToggleFocus}
+              title={focusMode ? 'Exit Focus Mode (Z)' : 'Focus Mode — hide sidebar (Z)'}
+              aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
+            >
+              {focusMode ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+            <button
+              type="button"
+              className={`ctrl-btn ${isFullscreen ? 'active' : ''}`}
+              onClick={onToggleFullscreen}
+              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            >
+              {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn"
+              onClick={onCopyPgn}
+              title="Copy PGN"
+              aria-label="Copy PGN to clipboard"
+            >
+              <Copy size={15} />
+            </button>
+          </div>
         </div>
       </div>
     </div>

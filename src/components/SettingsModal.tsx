@@ -72,7 +72,7 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
             value={settings.depth}
             onChange={(e) => update('depth', Number(e.target.value) as AppSettings['depth'])}
           >
-            <option value={10}>Fast (Depth 10 — ~10–15s per game)</option>
+            <option value={10}>Fast (Depth 10 — ~20–30s per game)</option>
             <option value={13}>Balanced (Depth 13 — recommended)</option>
             <option value={16}>Deep (Depth 16 — strongest, slower)</option>
           </select>
@@ -86,9 +86,9 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
             value={settings.boardTheme}
             onChange={(e) => update('boardTheme', e.target.value as BoardTheme)}
           >
-            <option value="slate">Slate (Modern Minimal)</option>
-            <option value="green">Classic Green</option>
+            <option value="green">Classic Green (Chess.com)</option>
             <option value="wood">Warm Wood</option>
+            <option value="slate">Slate (Modern Minimal)</option>
           </select>
         </div>
 

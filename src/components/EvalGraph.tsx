@@ -61,18 +61,18 @@ export function EvalGraph({
         role="img"
         aria-label="Evaluation win probability chart"
       >
-        <rect x="0" y="0" width={width} height={height} fill="#1e293b" rx="4" />
-        <path d={areaPath} fill="#e2e8f0" fillOpacity="0.9" />
+        <rect x="0" y="0" width={width} height={height} fill="#3d3a35" rx="4" />
+        <path d={areaPath} fill="#f4f4f2" fillOpacity="0.92" />
         <line
           x1="0"
           y1={height / 2}
           x2={width}
           y2={height / 2}
-          stroke="#64748b"
+          stroke="#75716b"
           strokeWidth="1"
           strokeDasharray="4 4"
         />
-        <path d={linePath} fill="none" stroke="#10b981" strokeWidth="1.6" />
+        <path d={linePath} fill="none" stroke="#81b64c" strokeWidth="1.8" />
 
         {/* Highlight critical blunders / mistakes / brilliancies */}
         {analyzedMoves.map((m) => {
