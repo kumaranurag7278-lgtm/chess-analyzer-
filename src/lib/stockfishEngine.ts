@@ -2,6 +2,7 @@ import { Chess } from 'chess.js';
 import type { EngineLine, LoadedGame, PositionAnalysis } from '../types/chess';
 import { scoreToWhiteWinChance } from './evalMath';
 import { uciLineToSan } from './tactics';
+import { countPiecesOnBoard, queryLichessTablebase } from './tablebase';
 
 interface RawPv {
   multipv: number;
@@ -249,6 +250,12 @@ export class StockfishAnalyzer {
       };
     }
 
+    // Use Lichess 7-piece Syzygy tablebase when <= 7 pieces remain on the board
+    if (countPiecesOnBoard(fen) <= 7) {
+      const tb = await queryLichessTablebase(fen);
+      if (tb) return tb;
+    }
+
     const pvMap = new Map<number, RawPv>();
     const searchId = ++this.activeSearchId;
 
@@ -348,7 +355,8 @@ export class StockfishAnalyzer {
   }
 
   /**
-   * Analyze every position in a loaded game (starting position + after each move).
+   * Analyze every position in a loaded game in reverse order (endgame -> opening)
+   * so Stockfish reuses its transposition table across consecutive positions.
    */
   async analyzeGame(
     game: LoadedGame,
@@ -362,15 +370,15 @@ export class StockfishAnalyzer {
     worker.postMessage('ucinewgame');
 
     const total = game.fens.length;
-    const results: PositionAnalysis[] = [];
+    const results: PositionAnalysis[] = new Array(total);
 
-    for (let i = 0; i < total; i++) {
+    for (let i = total - 1; i >= 0; i--) {
       if (this.cancelled) {
         throw new Error('Analysis cancelled');
       }
       const ev = await this.evaluatePosition(game.fens[i], depth);
-      results.push(ev);
-      onProgress(i + 1, total, ev);
+      results[i] = ev;
+      onProgress(total - i, total, ev);
     }
 
     return results;
