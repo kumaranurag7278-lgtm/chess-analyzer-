@@ -3,6 +3,7 @@ import type { AnalyzedGameBundle, LoadedGame, Side } from './types/chess';
 import { SAMPLE_GAMES } from './data/sampleGames';
 import { fetchLichessGameByUrl, parsePgnToGame } from './lib/importers';
 import { CLASS_META, formatEval } from './lib/evalMath';
+import { playChessSound, soundKindForSan } from './lib/soundEffects';
 import { useSettings } from './hooks/useSettings';
 import { useGameAnalysis } from './hooks/useGameAnalysis';
 import { useImport } from './hooks/useImport';
@@ -229,9 +230,16 @@ export default function App() {
       analysis.clearPreview();
       analysis.clearVariation();
       analysis.exitBotMode();
-      setCurrentPly(Math.max(0, Math.min(game.moves.length, ply)));
+      const clamped = Math.max(0, Math.min(game.moves.length, ply));
+      if (settings.soundEnabled && clamped > currentPly && clamped <= game.moves.length) {
+        const mv = game.moves[clamped - 1];
+        if (mv) {
+          playChessSound(soundKindForSan(mv.san, clamped === game.moves.length && game.meta.result !== '*'));
+        }
+      }
+      setCurrentPly(clamped);
     },
-    [analysis, game.moves.length]
+    [analysis, currentPly, game.meta.result, game.moves, settings.soundEnabled]
   );
 
   // Auto-playback timer (only updates state asynchronously inside setTimeout)

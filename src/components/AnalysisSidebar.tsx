@@ -215,6 +215,7 @@ export function AnalysisSidebar({
 
         {activeTab === 'report' && (
           <ReportPanel
+            game={game}
             meta={game.meta}
             report={report}
             analyzedMoves={analyzedMoves}

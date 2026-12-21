@@ -19,7 +19,7 @@ interface RawPv {
 export class StockfishAnalyzer {
   private worker: Worker | null = null;
   private ready = false;
-  private currentMultiPv = 2;
+  private currentMultiPv: 1 | 2 | 3 = 2;
   private cancelled = false;
   private currentListener: ((line: string) => void) | null = null;
   private activeSearchId = 0;
@@ -92,7 +92,7 @@ export class StockfishAnalyzer {
     await this.syncReady();
   }
 
-  async setMultiPv(count: 1 | 2): Promise<void> {
+  async setMultiPv(count: 1 | 2 | 3): Promise<void> {
     await this.init();
     if (this.currentMultiPv === count) return;
     await this.waitForPendingStop();
@@ -212,7 +212,7 @@ export class StockfishAnalyzer {
   /**
    * Evaluate a single FEN position at the given depth (and optional MultiPV override).
    */
-  async evaluatePosition(fen: string, depth: number, multiPv: 1 | 2 = 2): Promise<PositionAnalysis> {
+  async evaluatePosition(fen: string, depth: number, multiPv: 1 | 2 | 3 = 2): Promise<PositionAnalysis> {
     await this.init();
     await this.waitForPendingStop();
     if (this.currentMultiPv !== multiPv) {

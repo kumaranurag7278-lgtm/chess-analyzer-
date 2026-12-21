@@ -109,6 +109,14 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
             />
             Show vertical evaluation bar
           </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.88rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={settings.soundEnabled}
+              onChange={(e) => update('soundEnabled', e.target.checked)}
+            />
+            Play move &amp; capture sounds
+          </label>
         </div>
 
         <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '4px 0' }} />

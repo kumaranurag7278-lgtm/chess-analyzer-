@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   boardTheme: 'green',
   showArrows: true,
   showEvalBar: true,
+  soundEnabled: true,
   geminiApiKey: '',
   geminiModel: 'gemini-2.5-flash',
 };

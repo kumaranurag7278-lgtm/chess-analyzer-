@@ -179,6 +179,7 @@ export interface AppSettings {
   boardTheme: BoardTheme;
   showArrows: boolean;
   showEvalBar: boolean;
+  soundEnabled: boolean;
   geminiApiKey: string;
   geminiModel: string;
 }

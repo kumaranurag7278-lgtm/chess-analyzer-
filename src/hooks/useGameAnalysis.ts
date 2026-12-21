@@ -13,6 +13,7 @@ import { findDeepestOpening, matchOpeningAtPly } from '../data/openings';
 import { StockfishAnalyzer } from '../lib/stockfishEngine';
 import { buildAnalyzedMove, buildGameReport } from '../lib/tactics';
 import { generateAiGameSummary, generateAiMoveExplanation } from '../lib/aiCoach';
+import { playChessSound, soundKindForSan } from '../lib/soundEffects';
 
 export interface VariationMove {
   san: string;
@@ -453,6 +454,9 @@ export function useGameAnalysis({
 
       setPreviewLineKind(null);
       setPreviewStep(0);
+      if (settings.soundEnabled) {
+        playChessSound(soundKindForSan(res.san, sim.isGameOver()));
+      }
 
       const newMove: VariationMove = {
         san: res.san,
@@ -480,7 +484,7 @@ export function useGameAnalysis({
         engineRef.current = new StockfishAnalyzer();
       }
       void engineRef.current
-        .evaluatePosition(newMove.fenAfter, Math.min(settings.depth, 12), 2)
+        .evaluatePosition(newMove.fenAfter, Math.min(settings.depth, 12), 3)
         .then((posEval) => {
           if (seq !== variationSeqRef.current) return;
           setVariationMoves((prev) =>
@@ -503,6 +507,7 @@ export function useGameAnalysis({
       variationIndex,
       variationAnchorPly,
       settings.depth,
+      settings.soundEnabled,
       setCurrentPly,
     ]
   );
@@ -555,14 +560,18 @@ export function useGameAnalysis({
           setBotFen(sim.fen());
           setBotLastMove([res.from, res.to]);
           setBotMoves((prev) => [...prev, res.san]);
-          setBotResult(checkBotGameOver(sim, userSide));
+          const over = checkBotGameOver(sim, userSide);
+          setBotResult(over);
           setBotThinking(false);
+          if (settings.soundEnabled) {
+            playChessSound(soundKindForSan(res.san, Boolean(over)));
+          }
         })
         .catch(() => {
           if (seq === botSeqRef.current) setBotThinking(false);
         });
     },
-    [checkBotGameOver]
+    [checkBotGameOver, settings.soundEnabled]
   );
 
   const startPlayFromHere = useCallback(
@@ -617,11 +626,14 @@ export function useGameAnalysis({
       setBotMoves((prev) => [...prev, res.san]);
       const over = checkBotGameOver(sim, botUserSide);
       setBotResult(over);
+      if (settings.soundEnabled) {
+        playChessSound(soundKindForSan(res.san, Boolean(over)));
+      }
       if (!over) {
         triggerBotReply(nextFen, botUserSide, botElo);
       }
     },
-    [botActive, botThinking, botResult, botFen, botUserSide, botElo, checkBotGameOver, triggerBotReply]
+    [botActive, botThinking, botResult, botFen, botUserSide, botElo, checkBotGameOver, settings.soundEnabled, triggerBotReply]
   );
 
   const startRetry = useCallback(() => {

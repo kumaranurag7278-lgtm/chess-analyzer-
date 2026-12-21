@@ -1,9 +1,11 @@
-import { ArrowRight, MessageSquare, RotateCcw, TrendingUp } from 'lucide-react';
-import type { AnalyzedMove, GameMeta, GameReport, MoveClass, Side } from '../types/chess';
+import { ArrowRight, Download, Image as ImageIcon, MessageSquare, RotateCcw, TrendingUp } from 'lucide-react';
+import type { AnalyzedMove, GameMeta, GameReport, LoadedGame, MoveClass, Side } from '../types/chess';
 import { CLASS_META } from '../lib/evalMath';
+import { downloadAnnotatedPgn, downloadSummaryCardPng } from '../lib/exportGame';
 import { MoveBadge } from './MoveBadge';
 
 interface ReportPanelProps {
+  game: LoadedGame;
   meta: GameMeta;
   report: GameReport | null;
   analyzedMoves: AnalyzedMove[];
@@ -28,6 +30,7 @@ const ORDERED_CLASSES: MoveClass[] = [
 ];
 
 export function ReportPanel({
+  game,
   meta,
   report,
   analyzedMoves,
@@ -92,6 +95,26 @@ export function ReportPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Export Actions */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => downloadAnnotatedPgn(game, analyzedMoves, report)}
+        >
+          <Download size={14} />
+          Download Annotated PGN
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => downloadSummaryCardPng(meta, report, analyzedMoves)}
+        >
+          <ImageIcon size={14} />
+          Export PNG Card
+        </button>
+      </div>
+
       {/* Opening Pill */}
       {report.opening && (
         <div

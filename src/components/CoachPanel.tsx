@@ -265,11 +265,27 @@ export function CoachPanel({
           </div>
         )}
 
-        {ev?.lines[0] && ev.lines[0].sanPv.length > 0 && (
+        {ev?.lines && ev.lines.length > 0 && (
           <div className="line-box">
-            <div className="line-title">Engine continuation</div>
-            <div className="coach-explanation-text" style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>
-              {ev.lines[0].sanPv.slice(0, 6).join(' ')}
+            <div className="line-title">Top {ev.lines.length} candidate moves</div>
+            <div className="cand-moves-list">
+              {ev.lines.map((line, i) => (
+                <div key={`${line.pv[0] ?? i}-${i}`} className="cand-move-row">
+                  <div className="cand-move-top">
+                    <span className="cand-move-rank">#{i + 1}</span>
+                    <span className="cand-move-eval">
+                      {formatEval(line.scoreCp, line.scoreMate, line.winChance)}
+                    </span>
+                    <span className="cand-move-pv">{line.sanPv.slice(0, 5).join(' ')}</span>
+                  </div>
+                  <div className="cand-win-track" title={`White win chance: ${line.winChance.toFixed(0)}%`}>
+                    <div
+                      className="cand-win-fill"
+                      style={{ width: `${Math.max(4, Math.min(96, line.winChance))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
