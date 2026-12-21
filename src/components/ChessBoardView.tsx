@@ -180,6 +180,7 @@ export function ChessBoardView({
       animation: { enabled: true, duration: 160 },
       movable: {
         free: false,
+        showDests: true,
         color: interactiveMode ? turnColor : undefined,
         dests: interactiveMode ? computeDests(fen) : new Map(),
         events: {
@@ -241,6 +242,7 @@ export function ChessBoardView({
       check: inCheck,
       movable: {
         free: false,
+        showDests: true,
         color: interactiveMode ? turnColor : undefined,
         dests: interactiveMode ? computeDests(fen) : new Map(),
       },

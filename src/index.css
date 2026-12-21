@@ -636,6 +636,33 @@ dialog::backdrop {
   background-color: rgba(129, 182, 76, 0.55);
 }
 
+/* Chess.com-style light grey legal move dots & capture rings */
+.board-frame cg-board square.move-dest {
+  background: radial-gradient(
+    rgba(218, 222, 228, 0.62) 20%,
+    rgba(16, 20, 26, 0.22) 22%,
+    transparent 24%
+  );
+}
+
+.board-frame cg-board square.move-dest:hover {
+  background: radial-gradient(
+    rgba(231, 238, 247, 0.8) 23%,
+    rgba(16, 20, 26, 0.28) 25%,
+    transparent 27%
+  );
+}
+
+.board-frame cg-board square.oc.move-dest {
+  background: radial-gradient(
+    transparent 0%,
+    transparent 74%,
+    rgba(218, 222, 228, 0.65) 76%,
+    rgba(16, 20, 26, 0.22) 86%,
+    transparent 88%
+  );
+}
+
 /* Slim Controls Strip directly beneath board */
 .controls-bar {
   display: flex;
@@ -2835,6 +2862,13 @@ dialog::backdrop {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: 600;
+}
+
+.variation-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
 }
 
 @media (max-width: 799px) {

@@ -14,6 +14,17 @@ import { StockfishAnalyzer } from '../lib/stockfishEngine';
 import { buildAnalyzedMove, buildGameReport } from '../lib/tactics';
 import { generateAiGameSummary, generateAiMoveExplanation } from '../lib/aiCoach';
 
+export interface VariationMove {
+  san: string;
+  uci: string;
+  from: string;
+  to: string;
+  fenBefore: string;
+  fenAfter: string;
+  side: Side;
+  eval: PositionAnalysis | null;
+}
+
 interface UseGameAnalysisParams {
   game: LoadedGame;
   currentPly: number;
@@ -66,10 +77,46 @@ export function useGameAnalysis({
   const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
   const [aiSummaryError, setAiSummaryError] = useState<string | null>(null);
 
+  // Interactive "What-If" Variation Explorer state
+  const [variationAnchorPly, setVariationAnchorPly] = useState<number | null>(null);
+  const [variationMoves, setVariationMoves] = useState<VariationMove[]>([]);
+  const [variationIndex, setVariationIndex] = useState(-1);
+  const [variationEvaluating, setVariationEvaluating] = useState(false);
+  const variationSeqRef = useRef(0);
+
+  // Play From Position vs Calibrated Bot state
+  const [botActive, setBotActive] = useState(false);
+  const [botStartFen, setBotStartFen] = useState('');
+  const [botFen, setBotFen] = useState('');
+  const [botUserSide, setBotUserSide] = useState<Side>('w');
+  const [botElo, setBotElo] = useState(1200);
+  const [botLastMove, setBotLastMove] = useState<[string, string] | null>(null);
+  const [botMoves, setBotMoves] = useState<string[]>([]);
+  const [botThinking, setBotThinking] = useState(false);
+  const [botResult, setBotResult] = useState<string | null>(null);
+  const botSeqRef = useRef(0);
+
   useEffect(() => {
     return () => {
       engineRef.current?.dispose();
     };
+  }, []);
+
+  const clearVariation = useCallback(() => {
+    variationSeqRef.current++;
+    setVariationAnchorPly(null);
+    setVariationMoves([]);
+    setVariationIndex(-1);
+    setVariationEvaluating(false);
+  }, []);
+
+  const exitBotMode = useCallback(() => {
+    botSeqRef.current++;
+    setBotActive(false);
+    setBotThinking(false);
+    setBotResult(null);
+    setBotMoves([]);
+    setBotLastMove(null);
   }, []);
 
   const clearPreview = useCallback(() => {
@@ -97,7 +144,9 @@ export function useGameAnalysis({
     setRetryHintShown(false);
     setAiMoveError(null);
     setAiSummaryError(null);
-  }, []);
+    clearVariation();
+    exitBotMode();
+  }, [clearVariation, exitBotMode]);
 
   const loadAnalyzedBundle = useCallback(
     (
@@ -114,6 +163,8 @@ export function useGameAnalysis({
       setAiSummaryError(null);
       setPreviewLineKind(null);
       setPreviewStep(0);
+      clearVariation();
+      exitBotMode();
       setGame(bundle.game);
       setStartEval(bundle.startEval);
       setAnalyzedMoves(bundle.analyzedMoves);
@@ -137,7 +188,7 @@ export function useGameAnalysis({
         setCurrentPly(Math.max(0, Math.min(bundle.game.moves.length, ply)));
       }
     },
-    [setGame, setCurrentPly, setOrientation]
+    [clearVariation, exitBotMode, setGame, setCurrentPly, setOrientation]
   );
 
   const startAnalyze = useCallback(async () => {
@@ -212,7 +263,42 @@ export function useGameAnalysis({
     ? analyzedMoves[currentPly - 1] ?? null
     : null;
 
+  const activeVariationMove =
+    variationIndex >= 0 && variationIndex < variationMoves.length
+      ? variationMoves[variationIndex]
+      : null;
+
   const boardViewState = useMemo(() => {
+    if (botActive && botFen) {
+      return {
+        fen: botFen,
+        lastMove: botLastMove,
+        arrows: [],
+        badgeSquare: null,
+        badgeMove: null,
+      };
+    }
+
+    if (activeVariationMove) {
+      const bestUci = activeVariationMove.eval?.bestMoveUci ?? null;
+      return {
+        fen: activeVariationMove.fenAfter,
+        lastMove: [activeVariationMove.from, activeVariationMove.to] as [string, string],
+        arrows:
+          bestUci && bestUci.length >= 4
+            ? [
+                {
+                  orig: bestUci.slice(0, 2),
+                  dest: bestUci.slice(2, 4),
+                  brush: 'green' as const,
+                },
+              ]
+            : [],
+        badgeSquare: null,
+        badgeMove: null,
+      };
+    }
+
     if (retryActive && retryTargetMove) {
       const arrows: AnalyzedMove['arrows'] = [];
       if (retryStatus === 'correct' || retryStatus === 'revealed') {
@@ -317,6 +403,10 @@ export function useGameAnalysis({
       badgeMove: activeMove && !isOpponentMove ? activeMove : null,
     };
   }, [
+    botActive,
+    botFen,
+    botLastMove,
+    activeVariationMove,
     retryActive,
     retryTargetMove,
     retryStatus,
@@ -328,6 +418,211 @@ export function useGameAnalysis({
     currentPly,
     game,
   ]);
+
+  const handleExploreMove = useCallback(
+    (from: string, to: string, promotion?: string) => {
+      if (isAnalyzing) return;
+      const baseFen = activeVariationMove
+        ? activeVariationMove.fenAfter
+        : previewLineKind
+          ? boardViewState.fen
+          : game.fens[currentPly] ?? game.startFen;
+
+      const sim = new Chess(baseFen);
+      let res;
+      try {
+        res = sim.move({
+          from: from as Square,
+          to: to as Square,
+          promotion: (promotion as PieceSymbol) || undefined,
+        });
+      } catch {
+        return;
+      }
+      if (!res) return;
+
+      const uci = `${res.from}${res.to}${res.promotion ?? ''}`;
+      // If not currently in a variation and user played the exact main-game move, step forward
+      if (variationMoves.length === 0 && !previewLineKind) {
+        const nextMain = game.moves[currentPly];
+        if (nextMain && nextMain.uci === uci) {
+          setCurrentPly(currentPly + 1);
+          return;
+        }
+      }
+
+      setPreviewLineKind(null);
+      setPreviewStep(0);
+
+      const newMove: VariationMove = {
+        san: res.san,
+        uci,
+        from: res.from,
+        to: res.to,
+        fenBefore: baseFen,
+        fenAfter: sim.fen(),
+        side: res.color,
+        eval: null,
+      };
+
+      const prefix = variationIndex >= 0 ? variationMoves.slice(0, variationIndex + 1) : [];
+      const nextList = [...prefix, newMove];
+      const nextIdx = nextList.length - 1;
+      const anchor = variationAnchorPly ?? currentPly;
+
+      setVariationAnchorPly(anchor);
+      setVariationMoves(nextList);
+      setVariationIndex(nextIdx);
+      setVariationEvaluating(true);
+
+      const seq = ++variationSeqRef.current;
+      if (!engineRef.current) {
+        engineRef.current = new StockfishAnalyzer();
+      }
+      void engineRef.current
+        .evaluatePosition(newMove.fenAfter, Math.min(settings.depth, 12), 2)
+        .then((posEval) => {
+          if (seq !== variationSeqRef.current) return;
+          setVariationMoves((prev) =>
+            prev.map((vm, i) => (i === nextIdx && vm.fenAfter === newMove.fenAfter ? { ...vm, eval: posEval } : vm))
+          );
+          setVariationEvaluating(false);
+        })
+        .catch(() => {
+          if (seq === variationSeqRef.current) setVariationEvaluating(false);
+        });
+    },
+    [
+      isAnalyzing,
+      activeVariationMove,
+      previewLineKind,
+      boardViewState.fen,
+      game,
+      currentPly,
+      variationMoves,
+      variationIndex,
+      variationAnchorPly,
+      settings.depth,
+      setCurrentPly,
+    ]
+  );
+
+  const stepVariation = useCallback(
+    (idx: number) => {
+      if (idx < 0) {
+        clearVariation();
+        return;
+      }
+      if (idx < variationMoves.length) {
+        setVariationIndex(idx);
+      }
+    },
+    [clearVariation, variationMoves.length]
+  );
+
+  const checkBotGameOver = useCallback((chess: Chess, userSide: Side): string | null => {
+    if (!chess.isGameOver()) return null;
+    if (chess.isCheckmate()) {
+      return chess.turn() === userSide ? 'Checkmate — Bot wins.' : 'Checkmate! You converted it.';
+    }
+    return 'Draw.';
+  }, []);
+
+  const triggerBotReply = useCallback(
+    (fen: string, userSide: Side, elo: number) => {
+      const seq = ++botSeqRef.current;
+      setBotThinking(true);
+      if (!engineRef.current) {
+        engineRef.current = new StockfishAnalyzer();
+      }
+      void engineRef.current
+        .getBotMove(fen, elo)
+        .then((uci) => {
+          if (seq !== botSeqRef.current || !uci) {
+            if (seq === botSeqRef.current) setBotThinking(false);
+            return;
+          }
+          const sim = new Chess(fen);
+          const res = sim.move({
+            from: uci.slice(0, 2) as Square,
+            to: uci.slice(2, 4) as Square,
+            promotion: (uci[4] as PieceSymbol) || undefined,
+          });
+          if (!res) {
+            setBotThinking(false);
+            return;
+          }
+          setBotFen(sim.fen());
+          setBotLastMove([res.from, res.to]);
+          setBotMoves((prev) => [...prev, res.san]);
+          setBotResult(checkBotGameOver(sim, userSide));
+          setBotThinking(false);
+        })
+        .catch(() => {
+          if (seq === botSeqRef.current) setBotThinking(false);
+        });
+    },
+    [checkBotGameOver]
+  );
+
+  const startPlayFromHere = useCallback(
+    (fen: string, userSide: Side, targetElo?: number) => {
+      const elo = targetElo ?? botElo;
+      clearVariation();
+      setRetryActive(false);
+      setPreviewLineKind(null);
+      setPreviewStep(0);
+      setOrientation(userSide);
+      setBotElo(elo);
+      setBotStartFen(fen);
+      setBotFen(fen);
+      setBotUserSide(userSide);
+      setBotMoves([]);
+      setBotLastMove(null);
+      const sim = new Chess(fen);
+      const over = checkBotGameOver(sim, userSide);
+      setBotResult(over);
+      setBotActive(true);
+      if (!over && sim.turn() !== userSide) {
+        triggerBotReply(fen, userSide, elo);
+      }
+    },
+    [botElo, checkBotGameOver, clearVariation, setOrientation, triggerBotReply]
+  );
+
+  const restartBotPosition = useCallback(() => {
+    if (!botStartFen) return;
+    startPlayFromHere(botStartFen, botUserSide, botElo);
+  }, [botStartFen, botUserSide, botElo, startPlayFromHere]);
+
+  const handleBotUserMove = useCallback(
+    (from: string, to: string, promotion?: string) => {
+      if (!botActive || botThinking || botResult) return;
+      const sim = new Chess(botFen);
+      if (sim.turn() !== botUserSide) return;
+      let res;
+      try {
+        res = sim.move({
+          from: from as Square,
+          to: to as Square,
+          promotion: (promotion as PieceSymbol) || undefined,
+        });
+      } catch {
+        return;
+      }
+      if (!res) return;
+      const nextFen = sim.fen();
+      setBotFen(nextFen);
+      setBotLastMove([res.from, res.to]);
+      setBotMoves((prev) => [...prev, res.san]);
+      const over = checkBotGameOver(sim, botUserSide);
+      setBotResult(over);
+      if (!over) {
+        triggerBotReply(nextFen, botUserSide, botElo);
+      }
+    },
+    [botActive, botThinking, botResult, botFen, botUserSide, botElo, checkBotGameOver, triggerBotReply]
+  );
 
   const startRetry = useCallback(() => {
     const mistakes = analyzedMoves
@@ -475,5 +770,25 @@ export function useGameAnalysis({
     handleRetryNext,
     askAiForMove,
     generateAiSummary,
+    variationAnchorPly,
+    variationMoves,
+    variationIndex,
+    variationEvaluating,
+    activeVariationMove,
+    handleExploreMove,
+    stepVariation,
+    clearVariation,
+    botActive,
+    botFen,
+    botUserSide,
+    botElo,
+    setBotElo,
+    botMoves,
+    botThinking,
+    botResult,
+    startPlayFromHere,
+    restartBotPosition,
+    handleBotUserMove,
+    exitBotMode,
   };
 }

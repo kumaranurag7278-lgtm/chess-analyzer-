@@ -179,6 +179,7 @@ interface PlayerReviewViewProps {
   onStopScan: () => void;
   onBackToBoard: () => void;
   onOpenGameAtPly: (bundle: AnalyzedGameBundle, ply: number, userSide: 'w' | 'b') => void;
+  onPlayFromHere?: (bundle: AnalyzedGameBundle, ply: number, userSide: 'w' | 'b', elo?: number) => void;
   onRetryProof: (
     bundle: AnalyzedGameBundle,
     ply: number,
@@ -206,6 +207,7 @@ export function PlayerReviewView({
   onStopScan,
   onBackToBoard,
   onOpenGameAtPly,
+  onPlayFromHere,
   onRetryProof,
   onStartReel,
   onGenerateAiSummary,
@@ -1044,17 +1046,36 @@ export function PlayerReviewView({
                                                 {describeMistakeSentence(ex, g)}
                                               </div>
                                             </div>
-                                            <button
-                                              type="button"
-                                              className="btn btn-primary btn-sm"
-                                              disabled={!g}
-                                              onClick={() =>
-                                                g && onOpenGameAtPly(g.bundle, ex.ply, g.userSide)
-                                              }
-                                            >
-                                              Show on board
-                                              <ArrowRight size={13} />
-                                            </button>
+                                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                              <button
+                                                type="button"
+                                                className="btn btn-primary btn-sm"
+                                                disabled={!g}
+                                                onClick={() =>
+                                                  g && onOpenGameAtPly(g.bundle, ex.ply, g.userSide)
+                                                }
+                                              >
+                                                Show on board
+                                                <ArrowRight size={13} />
+                                              </button>
+                                              {onPlayFromHere && g && (
+                                                <button
+                                                  type="button"
+                                                  className="btn btn-sm"
+                                                  onClick={() => {
+                                                    const parsedElo = g.userElo ? parseInt(g.userElo, 10) : NaN;
+                                                    onPlayFromHere(
+                                                      g.bundle,
+                                                      ex.ply,
+                                                      g.userSide,
+                                                      Number.isFinite(parsedElo) ? parsedElo : undefined
+                                                    );
+                                                  }}
+                                                >
+                                                  Play from here
+                                                </button>
+                                              )}
+                                            </div>
                                           </div>
                                         );
                                       })}

@@ -146,6 +146,69 @@ export class StockfishAnalyzer {
   }
 
   /**
+   * Pick a move calibrated to `elo` (600..2800) without disturbing full-strength analysis state.
+   */
+  async getBotMove(fen: string, elo: number): Promise<string | null> {
+    await this.init();
+    await this.waitForPendingStop();
+    if (this.currentMultiPv !== 1) {
+      await this.setMultiPv(1);
+    }
+    const worker = this.worker!;
+    const chess = new Chess(fen);
+    if (chess.isGameOver()) return null;
+
+    const clampedElo = Math.max(600, Math.min(2800, Math.round(elo)));
+    if (clampedElo >= 1320) {
+      worker.postMessage('setoption name UCI_LimitStrength value true');
+      worker.postMessage(`setoption name UCI_Elo value ${Math.min(3190, clampedElo)}`);
+    } else {
+      const skill = Math.max(0, Math.min(6, Math.round(((clampedElo - 600) / 720) * 6)));
+      worker.postMessage('setoption name UCI_LimitStrength value false');
+      worker.postMessage(`setoption name Skill Level value ${skill}`);
+    }
+    await this.syncReady();
+
+    const searchId = ++this.activeSearchId;
+    const goCmd =
+      clampedElo >= 1320
+        ? 'go movetime 320'
+        : `go depth ${Math.max(2, Math.min(6, Math.round(2 + ((clampedElo - 600) / 720) * 4)))}`;
+
+    const bestMove = await new Promise<string | null>((resolve) => {
+      let settled = false;
+      const timeout = setTimeout(() => {
+        if (settled || searchId !== this.activeSearchId) return;
+        settled = true;
+        worker.postMessage('stop');
+        resolve(null);
+      }, 6000);
+
+      this.currentListener = (line: string) => {
+        if (settled || searchId !== this.activeSearchId) return;
+        if (line.startsWith('bestmove ')) {
+          settled = true;
+          clearTimeout(timeout);
+          this.currentListener = null;
+          this.clearPendingStop();
+          const bm = line.split(/\s+/)[1];
+          resolve(bm && bm !== '(none)' ? bm : null);
+        }
+      };
+
+      worker.postMessage(`position fen ${fen}`);
+      worker.postMessage(goCmd);
+    });
+
+    // Restore full-strength settings for subsequent analysis
+    worker.postMessage('setoption name UCI_LimitStrength value false');
+    worker.postMessage('setoption name Skill Level value 20');
+    await this.syncReady();
+
+    return bestMove;
+  }
+
+  /**
    * Evaluate a single FEN position at the given depth (and optional MultiPV override).
    */
   async evaluatePosition(fen: string, depth: number, multiPv: 1 | 2 = 2): Promise<PositionAnalysis> {

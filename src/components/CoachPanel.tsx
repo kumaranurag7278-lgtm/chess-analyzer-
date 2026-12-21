@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Bot,
   ChevronRight,
   Cpu,
   Eye,
@@ -11,6 +12,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import type { AnalyzedMove, Side } from '../types/chess';
+import type { VariationMove } from '../hooks/useGameAnalysis';
 import { CLASS_META, formatEval } from '../lib/evalMath';
 import { MoveBadge } from './MoveBadge';
 
@@ -28,6 +30,22 @@ interface CoachPanelProps {
   previewStep: number;
   onPreviewMove: (kind: 'refutation' | 'best', stepIndex: number) => void;
   onExitPreview: () => void;
+  variationAnchorPly?: number | null;
+  variationMoves?: VariationMove[];
+  variationIndex?: number;
+  variationEvaluating?: boolean;
+  onSelectVariationStep?: (idx: number) => void;
+  onExitVariation?: () => void;
+  // Play vs Calibrated Bot props
+  botActive?: boolean;
+  botElo?: number;
+  botMoves?: string[];
+  botThinking?: boolean;
+  botResult?: string | null;
+  onChangeBotElo?: (elo: number) => void;
+  onStartPlayFromHere?: (fen: string, side: Side) => void;
+  onRestartBot?: () => void;
+  onExitBot?: () => void;
   // Retry mistakes props
   retryActive: boolean;
   retryIndex: number;
@@ -72,6 +90,21 @@ export function CoachPanel({
   previewStep,
   onPreviewMove,
   onExitPreview,
+  variationAnchorPly = null,
+  variationMoves = [],
+  variationIndex = -1,
+  variationEvaluating = false,
+  onSelectVariationStep,
+  onExitVariation,
+  botActive = false,
+  botElo = 1200,
+  botMoves = [],
+  botThinking = false,
+  botResult = null,
+  onChangeBotElo,
+  onStartPlayFromHere,
+  onRestartBot,
+  onExitBot,
   retryActive,
   retryIndex,
   retryTotal,
@@ -87,6 +120,163 @@ export function CoachPanel({
   aiError,
   onAskAiForMove,
 }: CoachPanelProps) {
+  const activeVariation =
+    variationIndex >= 0 && variationIndex < variationMoves.length
+      ? variationMoves[variationIndex]
+      : null;
+
+  if (botActive) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="variation-banner">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 'var(--text-sm)' }}>
+              <Bot size={15} />
+              Play vs Bot ({botElo} Elo)
+            </span>
+            <button type="button" className="btn btn-sm" onClick={onExitBot}>
+              <Undo2 size={13} />
+              Back to review
+            </button>
+          </div>
+        </div>
+
+        <div className="coach-best-row">
+          <div>
+            <div className="compare-label">Bot strength</div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+              {botResult ? botResult : botThinking ? 'Bot is thinking…' : 'Your turn — drag a piece to play'}
+            </div>
+          </div>
+          <select
+            className="select"
+            style={{ width: 112 }}
+            value={botElo}
+            onChange={(e) => onChangeBotElo?.(Number(e.target.value))}
+            aria-label="Bot rating"
+          >
+            {[800, 1000, 1200, 1500, 1800, 2200].map((elo) => (
+              <option key={elo} value={elo}>
+                {elo} Elo
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {botMoves.length > 0 && (
+          <div className="line-box">
+            <div className="line-title">Moves played</div>
+            <div
+              className="coach-explanation-text"
+              style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}
+            >
+              {botMoves.join(' ')}
+            </div>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-sm" onClick={onRestartBot}>
+            <RotateCcw size={14} />
+            Restart position
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeVariation) {
+    const ev = activeVariation.eval;
+    const anchorLabel =
+      variationAnchorPly && variationAnchorPly > 0
+        ? `after move ${Math.ceil(variationAnchorPly / 2)}`
+        : 'from start';
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="variation-banner">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>
+              What-If explorer ({anchorLabel})
+            </span>
+            <button type="button" className="btn btn-sm" onClick={onExitVariation}>
+              <Undo2 size={13} />
+              Back to game
+            </button>
+          </div>
+
+          <div className="line-chips" style={{ marginTop: 8 }}>
+            {variationMoves.map((vm, idx) => (
+              <button
+                key={`${vm.uci}-${idx}`}
+                type="button"
+                className={`line-chip ${idx === variationIndex ? 'active' : ''}`}
+                onClick={() => onSelectVariationStep?.(idx)}
+              >
+                {vm.side === 'w' ? `${Math.floor(idx / 2) + 1}. ` : ''}
+                {vm.san}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="coach-verdict-header">
+          <div className="coach-verdict-body">
+            <div className="coach-verdict-row">
+              <h2 className="coach-verdict-large" style={{ color: 'var(--text)' }}>
+                Played <span style={{ fontFamily: 'var(--font-mono)' }}>{activeVariation.san}</span>
+              </h2>
+              <span className="eval-pill">
+                {variationEvaluating && !ev
+                  ? 'Evaluating…'
+                  : ev
+                    ? formatEval(ev.scoreCpWhite, ev.scoreMateWhite, ev.winChanceWhite)
+                    : '—'}
+              </span>
+            </div>
+            <div className="coach-speech-meta">
+              <span>
+                {ev
+                  ? `White win chance: ${ev.winChanceWhite.toFixed(0)}%`
+                  : variationEvaluating
+                    ? 'Calculating Stockfish evaluation…'
+                    : 'Drag any piece to keep exploring'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {ev?.bestMoveSan && (
+          <div className="coach-best-row">
+            <div>
+              <div className="compare-label">Best reply</div>
+              <div className="compare-move" style={{ color: 'var(--class-best)' }}>
+                {ev.bestMoveSan}
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`btn btn-sm ${showArrows ? 'btn-active' : ''}`}
+              onClick={onToggleArrows}
+              aria-pressed={showArrows}
+            >
+              {showArrows ? <Eye size={14} /> : <EyeOff size={14} />}
+              {showArrows ? 'Hide arrows' : 'Show arrows'}
+            </button>
+          </div>
+        )}
+
+        {ev?.lines[0] && ev.lines[0].sanPv.length > 0 && (
+          <div className="line-box">
+            <div className="line-title">Engine continuation</div>
+            <div className="coach-explanation-text" style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>
+              {ev.lines[0].sanPv.slice(0, 6).join(' ')}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   if (!hasAnalysis && !isAnalyzing) {
     return (
       <div className="empty-coach">
@@ -439,6 +629,16 @@ export function CoachPanel({
           <RotateCcw size={14} />
           Retry Mistakes
         </button>
+        {onStartPlayFromHere && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => onStartPlayFromHere(move.fenBefore, move.side)}
+          >
+            <Bot size={14} />
+            Play from here
+          </button>
+        )}
       </div>
     </div>
   );

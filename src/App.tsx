@@ -175,6 +175,22 @@ export default function App() {
     [analysis]
   );
 
+  const handlePlayFromHere = useCallback(
+    (bundle: AnalyzedGameBundle, ply: number, userSide: Side, elo?: number) => {
+      const startPly = Math.max(0, ply - 1);
+      const fen = bundle.game.fens[startPly] ?? bundle.game.startFen;
+      setIsPlaying(false);
+      setHasLoadedGame(true);
+      setFocusMode(false);
+      setReviewSide(userSide);
+      setActiveTab('coach');
+      setView('board');
+      analysis.loadAnalyzedBundle(bundle, startPly, userSide, false);
+      analysis.startPlayFromHere(fen, userSide, elo);
+    },
+    [analysis]
+  );
+
   // Support 1-click import from the ChessLens Chrome extension (?pgn=... or ?lichess=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -211,6 +227,8 @@ export default function App() {
   const selectPly = useCallback(
     (ply: number) => {
       analysis.clearPreview();
+      analysis.clearVariation();
+      analysis.exitBotMode();
       setCurrentPly(Math.max(0, Math.min(game.moves.length, ply)));
     },
     [analysis, game.moves.length]
@@ -278,15 +296,22 @@ export default function App() {
     handleToggleFocus,
   ]);
 
-  const currentWhiteWin = analysis.activeMove
-    ? analysis.activeMove.whiteWinAfter
-    : analysis.startEval?.winChanceWhite ?? 50;
-  const currentCp = analysis.activeMove
-    ? analysis.activeMove.cpWhiteAfter
-    : analysis.startEval?.scoreCpWhite ?? null;
-  const currentMate = analysis.activeMove
-    ? analysis.activeMove.mateWhiteAfter
-    : analysis.startEval?.scoreMateWhite ?? null;
+  const varEval = analysis.activeVariationMove?.eval;
+  const currentWhiteWin = varEval
+    ? varEval.winChanceWhite
+    : analysis.activeMove
+      ? analysis.activeMove.whiteWinAfter
+      : analysis.startEval?.winChanceWhite ?? 50;
+  const currentCp = varEval
+    ? varEval.scoreCpWhite
+    : analysis.activeMove
+      ? analysis.activeMove.cpWhiteAfter
+      : analysis.startEval?.scoreCpWhite ?? null;
+  const currentMate = varEval
+    ? varEval.scoreMateWhite
+    : analysis.activeMove
+      ? analysis.activeMove.mateWhiteAfter
+      : analysis.startEval?.scoreMateWhite ?? null;
 
   const nextKeyPly = useMemo(() => {
     if (!analysis.report) return null;
@@ -352,6 +377,7 @@ export default function App() {
           onOpenGameAtPly={(bundle, ply, userSide) =>
             handleOpenBundleAtPly(bundle, ply, userSide, false)
           }
+          onPlayFromHere={handlePlayFromHere}
           onRetryProof={(bundle, ply, userSide, retryPlies) =>
             handleOpenBundleAtPly(bundle, ply, userSide, true, retryPlies)
           }
@@ -423,22 +449,52 @@ export default function App() {
               blackElo={game.meta.blackElo}
               blackAcc={analysis.report?.black.accuracy}
               interactiveMode={
-                analysis.retryActive &&
-                (analysis.retryStatus === 'prompt' || analysis.retryStatus === 'wrong')
+                !analysis.isAnalyzing &&
+                (analysis.botActive
+                  ? !analysis.botThinking && !analysis.botResult
+                  : !analysis.retryActive ||
+                    analysis.retryStatus === 'prompt' ||
+                    analysis.retryStatus === 'wrong')
               }
-              onUserMove={analysis.handleRetryUserMove}
-              canGoBack={!analysis.retryActive && currentPly > 0}
-              canGoForward={!analysis.retryActive && currentPly < game.moves.length}
+              onUserMove={
+                analysis.botActive
+                  ? analysis.handleBotUserMove
+                  : analysis.retryActive
+                    ? analysis.handleRetryUserMove
+                    : analysis.handleExploreMove
+              }
+              canGoBack={
+                analysis.activeVariationMove
+                  ? true
+                  : !analysis.retryActive && currentPly > 0
+              }
+              canGoForward={
+                analysis.activeVariationMove
+                  ? analysis.variationIndex < analysis.variationMoves.length - 1
+                  : !analysis.retryActive && currentPly < game.moves.length
+              }
               isPlaying={effectivePlaying}
               focusMode={focusMode}
               isFullscreen={isFullscreen}
               onFirst={() => selectPly(0)}
-              onPrev={() => selectPly(currentPly - 1)}
+              onPrev={() =>
+                analysis.activeVariationMove
+                  ? analysis.stepVariation(analysis.variationIndex - 1)
+                  : selectPly(currentPly - 1)
+              }
               onTogglePlay={() =>
                 setIsPlaying((p) => (currentPly >= game.moves.length ? false : !p))
               }
-              onNext={() => selectPly(currentPly + 1)}
-              onLast={() => selectPly(game.moves.length)}
+              onNext={() =>
+                analysis.activeVariationMove
+                  ? analysis.stepVariation(analysis.variationIndex + 1)
+                  : selectPly(currentPly + 1)
+              }
+              onLast={() =>
+                analysis.activeVariationMove
+                  ? analysis.stepVariation(analysis.variationMoves.length - 1)
+                  : selectPly(game.moves.length)
+              }
               onFlip={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
               onToggleArrows={toggleArrows}
               onToggleFocus={handleToggleFocus}
@@ -523,6 +579,21 @@ export default function App() {
               nextKeyPly={nextKeyPly}
               previewLineKind={analysis.previewLineKind}
               previewStep={analysis.previewStep}
+              variationAnchorPly={analysis.variationAnchorPly}
+              variationMoves={analysis.variationMoves}
+              variationIndex={analysis.variationIndex}
+              variationEvaluating={analysis.variationEvaluating}
+              onSelectVariationStep={analysis.stepVariation}
+              onExitVariation={analysis.clearVariation}
+              botActive={analysis.botActive}
+              botElo={analysis.botElo}
+              botMoves={analysis.botMoves}
+              botThinking={analysis.botThinking}
+              botResult={analysis.botResult}
+              onChangeBotElo={analysis.setBotElo}
+              onStartPlayFromHere={analysis.startPlayFromHere}
+              onRestartBot={analysis.restartBotPosition}
+              onExitBot={analysis.exitBotMode}
               showArrows={settings.showArrows}
               onToggleArrows={toggleArrows}
               retryActive={analysis.retryActive}

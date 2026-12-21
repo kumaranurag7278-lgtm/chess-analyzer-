@@ -7,6 +7,7 @@ import type {
 } from '../types/chess';
 import { CoachPanel } from './CoachPanel';
 import { ReportPanel } from './ReportPanel';
+import type { VariationMove } from '../hooks/useGameAnalysis';
 
 export type PanelTab = 'coach' | 'report';
 
@@ -26,6 +27,21 @@ interface AnalysisSidebarProps {
   nextKeyPly: number | null;
   previewLineKind: 'refutation' | 'best' | null;
   previewStep: number;
+  variationAnchorPly?: number | null;
+  variationMoves?: VariationMove[];
+  variationIndex?: number;
+  variationEvaluating?: boolean;
+  onSelectVariationStep?: (idx: number) => void;
+  onExitVariation?: () => void;
+  botActive?: boolean;
+  botElo?: number;
+  botMoves?: string[];
+  botThinking?: boolean;
+  botResult?: string | null;
+  onChangeBotElo?: (elo: number) => void;
+  onStartPlayFromHere?: (fen: string, side: Side) => void;
+  onRestartBot?: () => void;
+  onExitBot?: () => void;
   showArrows: boolean;
   onToggleArrows: () => void;
   retryActive: boolean;
@@ -68,6 +84,21 @@ export function AnalysisSidebar({
   nextKeyPly,
   previewLineKind,
   previewStep,
+  variationAnchorPly,
+  variationMoves,
+  variationIndex,
+  variationEvaluating,
+  onSelectVariationStep,
+  onExitVariation,
+  botActive,
+  botElo,
+  botMoves,
+  botThinking,
+  botResult,
+  onChangeBotElo,
+  onStartPlayFromHere,
+  onRestartBot,
+  onExitBot,
   showArrows,
   onToggleArrows,
   retryActive,
@@ -150,6 +181,21 @@ export function AnalysisSidebar({
             previewStep={previewStep}
             onPreviewMove={onPreviewMove}
             onExitPreview={onExitPreview}
+            variationAnchorPly={variationAnchorPly}
+            variationMoves={variationMoves}
+            variationIndex={variationIndex}
+            variationEvaluating={variationEvaluating}
+            onSelectVariationStep={onSelectVariationStep}
+            onExitVariation={onExitVariation}
+            botActive={botActive}
+            botElo={botElo}
+            botMoves={botMoves}
+            botThinking={botThinking}
+            botResult={botResult}
+            onChangeBotElo={onChangeBotElo}
+            onStartPlayFromHere={onStartPlayFromHere}
+            onRestartBot={onRestartBot}
+            onExitBot={onExitBot}
             retryActive={retryActive}
             retryIndex={retryIndex}
             retryTotal={retryTotal}
