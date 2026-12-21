@@ -1,4 +1,4 @@
-# ChessLens — Free Chess Game Analyzer & Coach
+# Kairo — Free Chess Game Analyzer & Coach
 
 A fast, browser-based chess analysis app built with **React + TypeScript + Vite**, **Chessground**, **chess.js**, and **Stockfish 19 WASM**.
 
@@ -49,6 +49,21 @@ Categories supported by **fewer than 2 games** are marked **low confidence**. Th
 - **Small sample sizes:** 5–15 games can over-weight one bad game or an unfamiliar opening; use the *low confidence* badge and filters to check consistency.
 - **Engine depth noise:** Browser Stockfish runs at fast scan depths (7–13) so evaluations can shift slightly on sharp tactical lines compared to deep server analysis.
 - **Clock & psychology:** Time trouble and flag/resignation decisions are not visible from board evaluation alone.
+
+## Chrome Extension (1-Click Import)
+
+The `extension/` folder contains a Manifest V3 Chrome extension that adds a **"Review in Kairo"** button on Chess.com and Lichess game pages.
+
+### Option A: Works with Developer Mode OFF (Tampermonkey / Violentmonkey)
+Chrome disables unpacked extensions whenever Developer Mode is turned off. To use the 1-click button with Developer Mode **OFF** (without publishing to the Chrome Web Store):
+1. Install **Tampermonkey** or **Violentmonkey** from the Chrome Web Store.
+2. Create a new userscript and paste `extension/kairo.user.js`.
+3. Open any Chess.com or Lichess game and click **Review in Kairo** (use the userscript menu → *Set Kairo App URL* to point to your deployed URL).
+
+### Option B: Unpacked Extension (Developer Mode ON) or Chrome Web Store
+1. Open `chrome://extensions` in Chrome and enable **Developer mode**.
+2. Click **Load unpacked** and select the `extension/` folder.
+3. To use as a standalone Chrome extension with Developer Mode **OFF**, zip `extension/` (excluding `kairo.user.js` and `PRIVACY.md`) and publish it to the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole).
 
 ## Notes
 

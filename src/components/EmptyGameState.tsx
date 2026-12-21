@@ -68,7 +68,7 @@ export function EmptyGameState({
     <main className="empty-workspace">
       <div className="empty-split-grid">
         {/* Left: Chess Artwork & Product Title */}
-        <section className="empty-hero-panel" aria-label="ChessLens">
+        <section className="empty-hero-panel" aria-label="Kairo">
           <div className="empty-hero-art-wrap">
             <img
               src="/hero-chess.jpg"
@@ -79,7 +79,7 @@ export function EmptyGameState({
 
           <div className="empty-hero-footer">
             <div>
-              <h1 className="empty-hero-title">ChessLens</h1>
+              <h1 className="empty-hero-title">Kairo</h1>
               <p className="empty-hero-copy">
                 Move-by-move game review, Win% graphs, and multi-game habit analysis.
               </p>
@@ -195,6 +195,15 @@ export function EmptyGameState({
                 <FolderOpen size={14} />
                 {pgnInput.trim() ? 'Load PGN' : 'Import from Chess.com / Lichess'}
               </button>
+              <a
+                href="https://raw.githubusercontent.com/kumaranurag7278-lgtm/chess-analyzer-/main/extension/kairo.user.js"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-ghost"
+                title="Install the 1-click Review in Kairo button for Chess.com and Lichess (requires Tampermonkey or Violentmonkey)"
+              >
+                Install 1-Click Browser Button
+              </a>
             </div>
           </form>
         </section>

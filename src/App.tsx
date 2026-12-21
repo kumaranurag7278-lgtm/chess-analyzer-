@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AnalyzedGameBundle, LoadedGame, Side } from './types/chess';
 import { SAMPLE_GAMES } from './data/sampleGames';
-import { parsePgnToGame } from './lib/importers';
+import { fetchLichessGameByUrl, parsePgnToGame } from './lib/importers';
 import { CLASS_META, formatEval } from './lib/evalMath';
 import { useSettings } from './hooks/useSettings';
 import { useGameAnalysis } from './hooks/useGameAnalysis';
@@ -21,11 +21,25 @@ import { AccountModal } from './components/AccountModal';
 type AppView = 'board' | 'career' | 'reel';
 
 export default function App() {
+  const initialUrlImport = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    const pgnParam = params.get('pgn');
+    const sideParam: Side = params.get('side') === 'b' ? 'b' : 'w';
+    if (!pgnParam) return null;
+    try {
+      return { game: parsePgnToGame(pgnParam, 'pgn'), side: sideParam };
+    } catch {
+      return null;
+    }
+  }, []);
+
   const [view, setView] = useState<AppView>('board');
-  const [hasLoadedGame, setHasLoadedGame] = useState(false);
-  const [game, setGame] = useState<LoadedGame>(() => parsePgnToGame(SAMPLE_GAMES[1].pgn, 'sample'));
+  const [hasLoadedGame, setHasLoadedGame] = useState(() => Boolean(initialUrlImport));
+  const [game, setGame] = useState<LoadedGame>(
+    () => initialUrlImport?.game ?? parsePgnToGame(SAMPLE_GAMES[1].pgn, 'sample')
+  );
   const [currentPly, setCurrentPly] = useState(0);
-  const [orientation, setOrientation] = useState<Side>('w');
+  const [orientation, setOrientation] = useState<Side>(() => initialUrlImport?.side ?? 'w');
   const [reviewSide, setReviewSide] = useState<Side | null>(null);
   const [activeTab, setActiveTab] = useState<PanelTab>('coach');
   const [isPlaying, setIsPlaying] = useState(false);
@@ -160,6 +174,32 @@ export default function App() {
     },
     [analysis]
   );
+
+  // Support 1-click import from the ChessLens Chrome extension (?pgn=... or ?lichess=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const pgnParam = params.get('pgn');
+    const lichessParam = params.get('lichess');
+    const sideParam: Side = params.get('side') === 'b' ? 'b' : 'w';
+    if (!pgnParam && !lichessParam) return;
+
+    window.history.replaceState({}, '', window.location.pathname);
+
+    if (lichessParam) {
+      void (async () => {
+        try {
+          const pgn = await fetchLichessGameByUrl(lichessParam);
+          if (!pgn) throw new Error('No PGN');
+          const loaded = parsePgnToGame(pgn, 'lichess');
+          handleLoadGame(loaded, sideParam);
+        } catch {
+          showToast('Could not load Lichess game.');
+        }
+      })();
+    }
+    // Run once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleStartAnalyze = useCallback(() => {
     setIsPlaying(false);

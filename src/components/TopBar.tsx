@@ -19,7 +19,7 @@ export function TopBar({
         <div className="brand-mark" aria-hidden="true">
           <Crown size={16} strokeWidth={2.2} />
         </div>
-        <span>ChessLens</span>
+        <span>Kairo</span>
       </div>
 
       <div className="topbar-actions">

@@ -264,7 +264,7 @@ export function AccountModal({
           <ShieldCheck size={16} color="#81b64c" style={{ flexShrink: 0 }} />
           <span>
             <strong>No password needed.</strong> Chess.com doesn’t use third-party password login—we
-            only save your <strong>public username</strong> so ChessLens remembers you permanently
+            only save your <strong>public username</strong> so Kairo remembers you permanently
             and loads your games in one click.
           </span>
         </div>
