@@ -162,7 +162,6 @@ export function classifyMove(params: {
   }
 
   if (isBest || winLoss <= 0.8) return 'best';
-  if (winLoss <= 2.5) return 'excellent';
   if (winLoss <= 5.5) return 'good';
   if (winLoss <= 10.5) return 'inaccuracy';
   if (winLoss <= 20.0) return 'mistake';
@@ -231,14 +230,6 @@ export const CLASS_META: Record<
     shortLabel: '★',
     legend: 'The engine’s top-ranked move in this position.',
   },
-  excellent: {
-    label: 'Excellent',
-    symbol: '✓',
-    color: '#b8bcc4',
-    bg: 'rgba(184, 188, 196, 0.24)',
-    shortLabel: '✓',
-    legend: 'Almost as strong as the best move.',
-  },
   good: {
     label: 'Good',
     symbol: '✓',
@@ -285,7 +276,6 @@ export const EMPTY_CLASS_COUNTS = (): Record<MoveClass, number> => ({
   brilliant: 0,
   great: 0,
   best: 0,
-  excellent: 0,
   good: 0,
   book: 0,
   inaccuracy: 0,

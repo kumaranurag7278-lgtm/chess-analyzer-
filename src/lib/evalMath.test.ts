@@ -177,13 +177,8 @@ describe('classifyMove', () => {
     expect(classifyMove({ ...base, isBest: true, winLoss: 1.5 })).toBe('best');
   });
 
-  it('classifies excellent at threshold boundary (2.5)', () => {
-    expect(classifyMove({ ...base, winLoss: 0.81 })).toBe('excellent');
-    expect(classifyMove({ ...base, winLoss: 2.5 })).toBe('excellent');
-  });
-
   it('classifies good at threshold boundary (5.5)', () => {
-    expect(classifyMove({ ...base, winLoss: 2.51 })).toBe('good');
+    expect(classifyMove({ ...base, winLoss: 0.81 })).toBe('good');
     expect(classifyMove({ ...base, winLoss: 5.5 })).toBe('good');
   });
 

@@ -3,7 +3,6 @@ export type MoveClass =
   | 'brilliant'
   | 'great'
   | 'best'
-  | 'excellent'
   | 'good'
   | 'inaccuracy'
   | 'mistake'

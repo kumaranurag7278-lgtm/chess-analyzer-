@@ -10,7 +10,6 @@ const CLASS_COLORS: Record<MoveClass, string> = {
   brilliant: '#1BACA6',
   great: '#5C8BB0',
   best: '#81B64C',
-  excellent: '#B8BCC4',
   good: '#8EA576',
   book: '#D5A47D',
   inaccuracy: '#F7C631',

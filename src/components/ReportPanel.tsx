@@ -21,7 +21,6 @@ const ORDERED_CLASSES: MoveClass[] = [
   'brilliant',
   'great',
   'best',
-  'excellent',
   'good',
   'book',
   'inaccuracy',

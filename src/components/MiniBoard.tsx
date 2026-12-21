@@ -96,7 +96,7 @@ export function MiniBoard({
       ? 'rgba(248, 113, 113, 0.45)'
       : classification === 'inaccuracy'
       ? 'rgba(247, 198, 49, 0.45)'
-      : classification === 'best' || classification === 'excellent'
+      : classification === 'best'
       ? 'rgba(129, 182, 76, 0.5)'
       : 'rgba(246, 246, 105, 0.46)';
 

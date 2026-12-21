@@ -29,7 +29,6 @@
   --class-brilliant: #1BACA6;
   --class-great: #5C8BB0;
   --class-best: #81B64C;
-  --class-excellent: #B8BCC4;
   --class-good: #8EA576;
   --class-book: #D5A47D;
   --class-inaccuracy: #F7C631;
@@ -603,8 +602,7 @@ dialog::backdrop {
 }
 
 /* Color-coded move verdict highlights on the played move's squares */
-.board-frame.verdict-best cg-board square.last-move,
-.board-frame.verdict-excellent cg-board square.last-move {
+.board-frame.verdict-best cg-board square.last-move {
   background-color: rgba(129, 182, 76, 0.52);
 }
 

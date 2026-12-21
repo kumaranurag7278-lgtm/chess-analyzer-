@@ -939,15 +939,6 @@ function composeCoachingText(params: {
     };
   }
 
-  if (classification === 'excellent') {
-    return {
-      headline: 'Strong move',
-      explanation: positionalFact
-        ? `${positionalFact.detail} Nearly as strong as the very best move.`
-        : `A very solid move that keeps your position in great shape.`,
-    };
-  }
-
   if (classification === 'good') {
     return {
       headline: 'Playable move',
