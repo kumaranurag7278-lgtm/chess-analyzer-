@@ -1,13 +1,14 @@
-const DEFAULT_CHESSLENS_URL = 'http://localhost:5173';
-const BTN_ID = 'chesslens-review-btn';
+// Update this to your deployed Kairo URL before packaging/publishing the extension.
+const DEFAULT_KAIRO_URL = 'http://localhost:5173';
+const BTN_ID = 'kairo-review-btn';
 
 async function getAppUrl() {
   try {
-    const data = await chrome.storage.local.get('chessLensUrl');
-    const raw = typeof data.chessLensUrl === 'string' ? data.chessLensUrl.trim() : '';
-    return (raw || DEFAULT_CHESSLENS_URL).replace(/\/+$/, '');
+    const data = await chrome.storage.local.get('kairoUrl');
+    const raw = typeof data.kairoUrl === 'string' ? data.kairoUrl.trim() : '';
+    return (raw || DEFAULT_KAIRO_URL).replace(/\/+$/, '');
   } catch {
-    return DEFAULT_CHESSLENS_URL;
+    return DEFAULT_KAIRO_URL;
   }
 }
 
@@ -60,7 +61,7 @@ function extractChessComPgn() {
   return tokens.length > 0 ? tokens.join(' ') : null;
 }
 
-async function openInChessLens() {
+async function openInKairo() {
   const baseUrl = await getAppUrl();
   const side = detectOrientation();
 
@@ -93,10 +94,10 @@ function ensureButton() {
   const btn = document.createElement('button');
   btn.id = BTN_ID;
   btn.type = 'button';
-  btn.className = 'chesslens-ext-btn chesslens-ext-floating';
+  btn.className = 'kairo-ext-btn kairo-ext-floating';
   btn.textContent = 'Review in Kairo';
   btn.addEventListener('click', () => {
-    void openInChessLens();
+    void openInKairo();
   });
   document.body.appendChild(btn);
 }

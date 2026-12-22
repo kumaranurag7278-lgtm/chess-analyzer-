@@ -96,12 +96,16 @@ Game: ${meta.white} (${meta.whiteElo ?? '?'}) vs ${meta.black} (${meta.blackElo 
 Opening: ${report.opening ? `${report.opening.eco} ${report.opening.name}` : 'Unknown'}
 White accuracy: ${report.white.accuracy}% (Opening ${report.white.openingAccuracy ?? '-'}%, Middle ${
     report.white.middlegameAccuracy ?? '-'
-  }%, Endgame ${report.white.endgameAccuracy ?? '-'}%) | Blunders: ${report.white.counts.blunder}, Mistakes: ${
+  }%, Endgame ${report.white.endgameAccuracy ?? '-'}%) | Blunders: ${report.white.counts.blunder}, Misses: ${
+    report.white.counts.miss
+  }, Mistakes: ${
     report.white.counts.mistake
   }, Inaccuracies: ${report.white.counts.inaccuracy}
 Black accuracy: ${report.black.accuracy}% (Opening ${report.black.openingAccuracy ?? '-'}%, Middle ${
     report.black.middlegameAccuracy ?? '-'
-  }%, Endgame ${report.black.endgameAccuracy ?? '-'}%) | Blunders: ${report.black.counts.blunder}, Mistakes: ${
+  }%, Endgame ${report.black.endgameAccuracy ?? '-'}%) | Blunders: ${report.black.counts.blunder}, Misses: ${
+    report.black.counts.miss
+  }, Mistakes: ${
     report.black.counts.mistake
   }, Inaccuracies: ${report.black.counts.inaccuracy}
 

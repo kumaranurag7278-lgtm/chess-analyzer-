@@ -1,71 +1,133 @@
-# Kairo — Free Chess Game Analyzer & Coach
+# Kairo
 
-A fast, browser-based chess analysis app built with **React + TypeScript + Vite**, **Chessground**, **chess.js**, and **Stockfish 19 WASM**.
+Kairo is a free, client-side chess game analyzer and tactical coach built with React, TypeScript, Vite, `chessground`, `chess.js`, and Stockfish 19 WASM. Every game runs directly in your browser with move-by-move win probability grading, PV-grounded plain-English coaching, and multi-game habit analysis across Chess.com and Lichess accounts.
 
-Import any game via **PGN**, **Lichess URL**, **Chess.com username**, or **Lichess username** to get Chess.com-style move-by-move coaching, win-probability evaluation, board arrows, accuracy reports, and an interactive **Retry Mistakes** drill—100% free in your browser.
+## Screenshots
+
+![Board review, move badges, and PV-grounded coaching](docs/screenshots/board-review.png)
+*Board review with move classification badges, best/refutation arrows, Key Moments, and coaching explanation.*
+
+![Win probability graph and scoresheet move list](docs/screenshots/win-graph.png)
+*Interactive Win% timeline marking Brilliant, Great, Miss, Mistake, and Blunder turning points.*
+
+![Player Review habit report across 10 games](docs/screenshots/player-review.png)
+*Multi-game Player Review ranking Thrown Wins, Opening Leaks, Tactical Errors, and Endgame Slips.*
 
 ## Features
 
-- **1-Click Game Import:** Paste a PGN or Lichess link, or fetch recent games directly from Chess.com or Lichess public APIs (no login required).
-- **Local Stockfish 19 WASM Engine:** Runs `stockfish-19-lite-single.wasm` inside a Web Worker with `MultiPV = 2` so the UI stays smooth.
-- **Win% Probability Grading & Accuracy:** Converts centipawns to expected win probability to classify every move (`Book`, `Brilliant !!`, `Great !`, `Best`, `Excellent`, `Good`, `Inaccuracy`, `Mistake`, `Blunder`).
-- **Tactical & Positional Detective:** Detects hanging pieces, forks, forced checkmates, material swings, castling, opening development, center control, and ECO opening names.
-- **Visual Board Coaching:** Clean `chessground` board (Slate / Classic Green / Warm Wood themes) with auto-drawn best-move & refutation arrows, evaluation bar, and clickable Win% graph.
-- **Follow-Up Line Stepper:** Click any move in the opponent's refutation or the engine's best line to step through it directly on the board.
-- **Rank-Up Report & Retry Mistakes:** Phase accuracy breakdown (Opening / Middlegame / Endgame), actionable coaching tips, and an interactive drill to replay your mistakes/blunders.
-- **Optional AI Coach:** Bring your own Gemini API key in Settings (stored only in your browser) for conversational per-move coaching and match summaries.
+- **1-Click Import & Account Sync:** Paste PGN text or a Lichess game URL, or load recent games directly from Chess.com and Lichess public APIs (no server login required; optional username memory in `localStorage`).
+- **In-Browser Stockfish 19 WASM (`MultiPV = 2`):** Runs single-threaded `stockfish-19-lite-single.wasm` in a Web Worker (works without special `COOP`/`COEP` headers) with selectable depths: **Fast (`12`)**, **Standard (`16`, default)**, or **Deep (`20`)**, plus a live move-count progress bar.
+- **10-Class Move Grading & Visual Board Polish:** Displays custom inline SVG badges on the destination square, board tinting, scoresheet badges, clickable Win% timeline dots, and a 10-row accuracy summary per player.
+- **PV-Grounded Tactical Coaching:** Explains hanging pieces, forks, pins/material swings, forced mates, and follow-up lines derived directly from the engine's Principal Variation and tactical detectors, alongside a clickable **Key moments** list and **Retry Mistakes** drill.
+- **Multi-Game Player Review & Demo Mode:** Audits your last 5–15 games across **Thrown Wins**, **Opening Leaks**, **Tactical Errors**, and **Endgame Slips**, complete with board proofs, rule-based advice, practice drills, and an instant **Try a demo review** button backed by 10 precomputed sample games.
+- **Optional Gemini Coach & Browser Extension:** Optionally enter your own Gemini API key in Settings (stored only in your browser) for conversational match summaries, or install the `extension/` Chrome extension / Tampermonkey userscript for 1-click **Review in Kairo** buttons on Chess.com and Lichess.
 
-## Run Locally
+## How classification works
+
+Stockfish centipawns (clamped to `±1500 cp`, or forced mate = `100%` / `0%`) are converted to expected **Win%** from the mover's perspective. All thresholds live in `CLASSIFICATION_CONFIG` in [`src/lib/evalMath.ts`](src/lib/evalMath.ts).
+
+### Rating-Adjusted Win%
+
+When **Rating-adjusted analysis** is **ON** in Settings (default), centipawns map to Win% via `winChanceForRating(cp, rating)`:
+
+```text
+winChance = 50 + 50 * (2 / (1 + exp(-coeff * clamp(cp, -1500, 1500))) - 1)
+```
+
+- `coeff` is linearly interpolated from `WhiteElo` / `BlackElo` (clamped to `800–2300`):
+  - `800` → `0.0022`
+  - `1200` → `0.0028`
+  - `1600` → `0.0032`
+  - `2000` → `0.0035`
+  - `2300+` → `0.00368208`
+- **Per-move grading** uses the Elo of the player who made the move; the **Win% graph** uses the average of both ratings.
+- If either rating is missing—or when the toggle is **OFF**—Kairo falls back to the fixed Lichess curve (`0.00368208`).
+
+### Thresholds Table
+
+Moves are evaluated in the order below (`Best` through `Blunder` scale by Win% loss; **Book** applies up to ply 12 when matched in the ECO book, while still reporting any `>= 5%` Win% loss):
+
+| Order | Class | Symbol | Color | Rule / Threshold |
+| --- | --- | --- | --- | --- |
+| 1 | **Brilliant** | `!!` | `#1BACA6` | Real piece sacrifice (`detectSacrifice` SEE net material deficit `>= 2` pawns), `(isBest \|\| winLoss <= 2.5)`, and `winAfter >= 50`. |
+| 2 | **Great** | `!` | `#5C8BB0` | `(isBest \|\| winLoss <= 1.0)`, not an only legal move, `secondBestGap >= 15`, `winAfter >= 35`, and second-best drops outcome band (`>= 65` / `35–65` / `<= 35`). |
+| 3 | **Best** | `★` | `#81B64C` | Top engine move (`isBest`) or `winLoss <= 0.8`. |
+| 4 | **Excellent** | `✓` | `#B8BCC4` | `winLoss <= 2.5`. |
+| 5 | **Good** | `✓` | `#8EA576` | `winLoss <= 5.5`. |
+| 6 | **Book** | `📖` | `#D5A47D` | Matched in ECO opening book (plies `< 12`; displays Win% loss in coach if `winLoss >= 5`). |
+| 7 | **Inaccuracy** | `?!` | `#F7C631` | `winLoss <= 10.5` (unless classified as Miss). |
+| 8 | **Mistake** | `?` | `#E58F2A` | `winLoss <= 20.0` (unless classified as Miss). |
+| 9 | **Miss** | `X` | `#E0719C` | Opponent's previous move lost `>= 10` Win%, `winBefore >= 65`, `5.5 < winLoss <= 20.0`, and `winAfter < 60`. |
+| 10 | **Blunder** | `??` | `#B01C1C` | `winLoss > 20.0`. |
+
+> **Match Accuracy** uses Lichess's volatility-weighted mean (window size `clamp(floor(moveCount / 10), 2, 8)` over the player's Win% series, weights clamped `0.5–12`) blended with the harmonic mean of per-move accuracies (`aggregateAccuracy`).
+
+## How the Player Review works
+
+Player Review groups your last 5–15 games into four habit categories and ranks weaknesses by **total Win% points lost**:
+
+1. **Thrown Wins:** Games reaching `>= 75%` Win% that were not won; captures the first user move dropping below `60%` Win% as proof.
+2. **Openings:** Groups by ECO name at ply 24 (`move 12`), flagging openings with `>= 2` games averaging `<= 40%` Win%.
+3. **Tactics:** Moves with `winLoss > 10` checked for hanging pieces (`>= 3` value), forks, or missed forced mates / free pieces.
+4. **Endgames:** Compares endgame accuracy against middlegame accuracy across games reaching an endgame (flagged if `10+` points lower) plus unconverted endgames starting `>= 65%` Win%.
+
+Categories backed by fewer than 2 games display a **Low confidence** badge, and the category with the fewest points lost is shown as your **Strength**.
+
+## Limitations
+
+- **Engine depth noise:** Browser Stockfish runs at shallower depths than cloud clusters (Player Review quick scans use depth 7 / 11; single-game analysis defaults to depth 16). Sharp long-range tactics or deep fortresses can shift slightly at higher depth.
+- **Small sample variance:** A 5–15 game window can over-weight a single time-scramble collapse or unfamiliar opening line. Always check the **Low confidence** indicator and sample counts before changing your repertoire.
+- **No clock or psychology context:** Evaluations reflect board state only—flagging, premove slips, and practical time pressure cannot be inferred without clock timestamps.
+- **Public API rate limits:** Chess.com and Lichess public endpoints occasionally rate-limit bursts of requests; wait briefly if an account fetch fails.
+
+## How to run
 
 ```bash
 npm install
 npm run dev
 ```
 
-Then open `http://localhost:5173`.
+Open `http://localhost:5173`.
 
-## Build for Production
+### Production build & GitHub Pages
 
 ```bash
 npm run build
 npm run preview
 ```
 
-## How the Player Review works
+Pushing to `main` triggers [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), which checks types, runs tests, builds with `GITHUB_PAGES=true` (`base: '/chess-analyzer-/'`), and deploys `dist/` to GitHub Pages. Standard `npm run build` uses `base: '/'` for root hosts such as Vercel or Netlify.
 
-Player Review scans your last 5–15 games locally with Stockfish WASM, converts centipawns to Win% from your perspective, and ranks your weaknesses by **total Win% points lost** (not by how often an error occurred).
+### Browser Extension
 
-### The Four Criteria & Thresholds
+The `extension/` folder adds a **Review in Kairo** button on Chess.com and Lichess game pages:
 
-1. **Thrown Wins:** A game counts if you reached **≥ 75% Win%** at any point and did not win. The first move after that peak where your Win% dropped **below 60%** is saved as the collapse proof.
-2. **Openings:** Games are grouped by ECO opening name and averaged at **ply 24** (move 12). An opening is flagged if it appears in **at least 2 games** and averages **≤ 40% Win%** (10+ points below 50%). The first non-book move and its Win% loss are recorded.
-3. **Tactics:** Any move losing **> 10% Win%** is checked with the tactical detector and grouped into **hanging** (leaves a piece worth 3+ undefended), **fork** (allows a fork), or **missed** (misses a forced mate or free piece).
-4. **Endgames:** Only games that reach an endgame phase are counted. Endgame accuracy is compared against middlegame accuracy across those games (flagged if **10+ points lower**), and any winning endgame (**≥ 65% Win%** at endgame start) that was not converted is reported.
+- Edit `DEFAULT_KAIRO_URL` at the top of [`extension/content.js`](extension/content.js) and [`extension/popup.js`](extension/popup.js) to point to your deployed URL (or override it at runtime from the extension popup).
+- For Developer Mode **OFF**, install [Tampermonkey](https://www.tampermonkey.net/) / Violentmonkey and load [`extension/kairo.user.js`](extension/kairo.user.js), or publish `extension/` to the Chrome Web Store.
 
-Categories supported by **fewer than 2 games** are marked **low confidence**. The category with the fewest Win% points lost is highlighted as your **Strength**.
+## How to run tests
 
-### Limits
+```bash
+# Unit & integration tests (Vitest, no browser required)
+npm test
 
-- **Small sample sizes:** 5–15 games can over-weight one bad game or an unfamiliar opening; use the *low confidence* badge and filters to check consistency.
-- **Engine depth noise:** Browser Stockfish runs at fast scan depths (7–13) so evaluations can shift slightly on sharp tactical lines compared to deep server analysis.
-- **Clock & psychology:** Time trouble and flag/resignation decisions are not visible from board evaluation alone.
+# TypeScript type-check
+npx tsc -b --noEmit
 
-## Chrome Extension (1-Click Import)
+# Linter across authored source, scripts, and extension
+npx oxlint src scripts extension
+```
 
-The `extension/` folder contains a Manifest V3 Chrome extension that adds a **"Review in Kairo"** button on Chess.com and Lichess game pages.
+### Classifier calibration against Lichess
 
-### Option A: Works with Developer Mode OFF (Tampermonkey / Violentmonkey)
-Chrome disables unpacked extensions whenever Developer Mode is turned off. To use the 1-click button with Developer Mode **OFF** (without publishing to the Chrome Web Store):
-1. Install **Tampermonkey** or **Violentmonkey** from the Chrome Web Store.
-2. Create a new userscript and paste `extension/kairo.user.js`.
-3. Open any Chess.com or Lichess game and click **Review in Kairo** (use the userscript menu → *Set Kairo App URL* to point to your deployed URL).
+```bash
+# Download last 10 analyzed Lichess games with [%eval ...] into data/calibration/
+npm run fetch-lichess -- <lichess-username> 10
 
-### Option B: Unpacked Extension (Developer Mode ON) or Chrome Web Store
-1. Open `chrome://extensions` in Chrome and enable **Developer mode**.
-2. Click **Load unpacked** and select the `extension/` folder.
-3. To use as a standalone Chrome extension with Developer Mode **OFF**, zip `extension/` (excluding `kairo.user.js` and `PRIVACY.md`) and publish it to the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole).
+# Compare Kairo's Fixed-curve classifications & accuracy against Lichess annotations
+npm run calibrate
+```
 
-## Notes
+## License
 
-- Stockfish 19 single-threaded lite WASM (`public/stockfish/`) is included so the app works without requiring `Cross-Origin-Opener-Policy` / `SharedArrayBuffer` headers.
-- Never commit API keys; optional Gemini API keys are stored strictly in `localStorage`.
+[MIT](LICENSE)

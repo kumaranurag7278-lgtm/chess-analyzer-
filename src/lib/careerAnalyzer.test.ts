@@ -1,20 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AnalyzedGameBundle,
   AnalyzedMove,
   CareerGameSummary,
   GamePhase,
+  RemoteGameSummary,
   Side,
   TacticalFact,
 } from '../types/chess';
 import {
   analyzeEndgameAudit,
+  analyzeGameForCareer,
   analyzeOpenings,
   analyzeTacticalMistakes,
   buildCareerReport,
+  clearCareerCache,
   detectThrownWins,
   rankWeaknessesAndStrength,
 } from './careerAnalyzer';
+import { parsePgnToGame } from './importers';
+import type { StockfishAnalyzer } from './stockfishEngine';
+import { DEMO_GAMES_COUNT, loadDemoCareerReview } from '../data/demoReview';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const MIDDLE_FEN = 'r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 8';
@@ -109,13 +115,15 @@ function makeGame(params: {
         middlegameAccuracy: 78,
         endgameAccuracy: null,
         counts: {
-          book: 0,
           brilliant: 0,
           great: 0,
           best: 1,
+          excellent: 0,
           good: 1,
+          book: 0,
           inaccuracy: 0,
           mistake: 0,
+          miss: 0,
           blunder: 0,
         },
         avgWinLoss: 3,
@@ -126,13 +134,15 @@ function makeGame(params: {
         middlegameAccuracy: 78,
         endgameAccuracy: null,
         counts: {
-          book: 0,
           brilliant: 0,
           great: 0,
           best: 1,
+          excellent: 0,
           good: 1,
+          book: 0,
           inaccuracy: 0,
           mistake: 0,
+          miss: 0,
           blunder: 0,
         },
         avgWinLoss: 3,
@@ -157,6 +167,7 @@ function makeGame(params: {
     eco,
     accuracy: 78,
     blunders: 0,
+    misses: 0,
     mistakes: 0,
     inaccuracies: 0,
     threwAwayWin: false,
@@ -423,20 +434,169 @@ describe('careerAnalyzer Step 1 rules', () => {
     });
   });
 
-  it('buildCareerReport integrates all Step 1 fields cleanly', () => {
+  it('buildCareerReport integrates thrown-win and weakness ranking across fixture games without an engine', () => {
     const g1 = makeGame({
       gameId: 'int-1',
       userSide: 'w',
       outcome: 'loss',
       moves: [
         makeMove({ ply: 11, side: 'w', winBefore: 60, winAfter: 80, winLoss: 0 }),
-        makeMove({ ply: 13, side: 'w', winBefore: 80, winAfter: 45, winLoss: 35 }),
+        makeMove({ ply: 13, side: 'w', winBefore: 80, winAfter: 45, winLoss: 35, san: 'Qh5', bestMoveSan: 'Be3' }),
+      ],
+    });
+    const g2 = makeGame({
+      gameId: 'int-2',
+      userSide: 'b',
+      outcome: 'loss',
+      moves: [
+        makeMove({ ply: 14, side: 'b', winBefore: 55, winAfter: 78, winLoss: 0 }),
+        makeMove({ ply: 16, side: 'b', winBefore: 78, winAfter: 42, winLoss: 36, san: 'Rxc3', bestMoveSan: 'Kg7' }),
+      ],
+    });
+    const g3 = makeGame({
+      gameId: 'int-3',
+      userSide: 'w',
+      outcome: 'loss',
+      moves: [
+        makeMove({
+          ply: 15,
+          side: 'w',
+          winBefore: 52,
+          winAfter: 35,
+          winLoss: 17,
+          facts: [{ kind: 'fork', label: 'Fork', detail: 'Allows knight fork.' }],
+        }),
       ],
     });
 
-    const report = buildCareerReport('hero', 'chesscom', 'fast', [g1]);
-    expect(report.thrownWins).toHaveLength(1);
-    expect(report.weaknesses[0].category).toBe('thrown_win');
+    const report = buildCareerReport('hero', 'chesscom', 'fast', [g1, g2, g3]);
+    expect(report.thrownWins).toHaveLength(2);
+    expect(report.weaknesses[0]).toMatchObject({
+      category: 'thrown_win',
+      pointsLost: 71,
+      gamesAffected: 2,
+      totalGames: 3,
+      lowConfidence: false,
+    });
+    expect(report.weaknesses[1]).toMatchObject({
+      category: 'tactics',
+      pointsLost: 17,
+      gamesAffected: 1,
+      lowConfidence: true,
+    });
+    expect(report.strength).toMatchObject({
+      category: 'opening',
+      pointsLost: 0,
+    });
+  });
+
+  it('builds a valid precomputed 10-game demo Player Review report without calling Stockfish', async () => {
+    const report = await loadDemoCareerReview();
+    expect(report.totalGames).toBe(DEMO_GAMES_COUNT);
+    expect(report.games).toHaveLength(10);
+    expect(report.avgAccuracy).toBeGreaterThan(0);
+    expect(report.weaknesses.length).toBeGreaterThan(0);
+    expect(report.patterns.length).toBeGreaterThan(0);
     expect(report.strength).not.toBeNull();
+  });
+
+  describe('compact careerCache and ratingAdjusted re-grading', () => {
+    let store: Record<string, string>;
+
+    beforeEach(() => {
+      store = {};
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: {
+          getItem: (k: string) => (k in store ? store[k] : null),
+          setItem: (k: string, v: string) => {
+            store[k] = v;
+          },
+          removeItem: (k: string) => {
+            delete store[k];
+          },
+        },
+        configurable: true,
+      });
+      clearCareerCache();
+    });
+
+    it('stores compact evals in localStorage and re-grades accurately when ratingAdjusted toggles without engine calls', async () => {
+      const pgn = `[Event "Test"]
+[White "Novice"]
+[Black "Opponent"]
+[WhiteElo "800"]
+[BlackElo "800"]
+[Result "0-1"]
+
+1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxe5+ Nxe5 0-1`;
+      const loaded = parsePgnToGame(pgn, 'pgn');
+      const remote: RemoteGameSummary = {
+        id: 'cache-test-1',
+        source: 'chesscom',
+        white: 'Novice',
+        black: 'Opponent',
+        whiteElo: '800',
+        blackElo: '800',
+        result: '0-1',
+        date: '2026.12.22',
+        timeControl: '600',
+        pgn,
+      };
+
+      const fakeEngine = {
+        setMultiPv: vi.fn().mockResolvedValue(undefined),
+        resetCancelled: vi.fn(),
+        isCancelled: vi.fn().mockReturnValue(false),
+        evaluatePosition: vi.fn().mockImplementation(async (fen: string) => {
+          const isBlunderAfter = fen.includes('4Q');
+          const cp = isBlunderAfter ? -500 : 120;
+          return {
+            fen,
+            lines: [{ pv: ['e2e4'], sanPv: ['e4'], scoreCp: cp, scoreMate: null, winChance: 50, depth: 7 }],
+            bestMoveUci: 'e2e4',
+            bestMoveSan: 'e4',
+            winChanceWhite: 50,
+            scoreCpWhite: cp,
+            scoreMateWhite: null,
+          };
+        }),
+      } as unknown as StockfishAnalyzer;
+
+      store['kairo.careerCache.v2'] = 'legacy-bloat';
+
+      const first = await analyzeGameForCareer({
+        engine: fakeEngine,
+        remote,
+        loaded,
+        userSide: 'w',
+        mode: 'fast',
+        ratingAdjusted: true,
+        onStatus: () => {},
+      });
+      expect(first.cached).toBe(false);
+      expect(fakeEngine.evaluatePosition).toHaveBeenCalledTimes(loaded.fens.length);
+      expect(store['kairo.careerCache.v2']).toBeUndefined();
+      expect(store['kairo.careerEvalsCache.v3']).toBeDefined();
+      expect(store['kairo.careerEvalsCache.v3'].length).toBeLessThan(2000);
+
+      // Reset call counter and switch ratingAdjusted to false: must hit compact cache & re-grade with fixed curve
+      (fakeEngine.evaluatePosition as ReturnType<typeof vi.fn>).mockClear();
+      const secondFixed = await analyzeGameForCareer({
+        engine: fakeEngine,
+        remote,
+        loaded,
+        userSide: 'w',
+        mode: 'fast',
+        ratingAdjusted: false,
+        onStatus: () => {},
+      });
+      expect(secondFixed.cached).toBe(true);
+      expect(fakeEngine.evaluatePosition).not.toHaveBeenCalled();
+
+      // 800 Elo (flatter curve) vs fixed 2300+ curve yields noticeably lower winBefore at +120cp
+      const ply7Adjusted = first.summary.bundle.analyzedMoves[6].winBefore;
+      const ply7Fixed = secondFixed.summary.bundle.analyzedMoves[6].winBefore;
+      expect(ply7Adjusted).toBeLessThan(ply7Fixed);
+    });
   });
 });

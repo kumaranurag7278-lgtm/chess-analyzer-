@@ -1,11 +1,13 @@
 export type MoveClass =
-  | 'book'
   | 'brilliant'
   | 'great'
   | 'best'
+  | 'excellent'
   | 'good'
+  | 'book'
   | 'inaccuracy'
   | 'mistake'
+  | 'miss'
   | 'blunder';
 
 export type Side = 'w' | 'b';
@@ -174,11 +176,12 @@ export interface RemoteGameSummary {
 export type BoardTheme = 'slate' | 'green' | 'wood';
 
 export interface AppSettings {
-  depth: 10 | 13 | 16;
+  depth: 12 | 16 | 20;
   boardTheme: BoardTheme;
   showArrows: boolean;
   showEvalBar: boolean;
   soundEnabled: boolean;
+  ratingAdjusted: boolean;
   geminiApiKey: string;
   geminiModel: string;
 }
@@ -271,6 +274,7 @@ export interface CareerGameSummary {
   eco: string;
   accuracy: number;
   blunders: number;
+  misses: number;
   mistakes: number;
   inaccuracies: number;
   threwAwayWin: boolean;
@@ -381,6 +385,7 @@ export interface PieceErrorStat {
   totalMoves: number;
   inaccuracies: number;
   mistakes: number;
+  misses: number;
   blunders: number;
   errorRate: number;
   totalWinLoss: number;
@@ -393,6 +398,7 @@ export interface PhaseErrorStat {
   moves: number;
   inaccuracies: number;
   mistakes: number;
+  misses: number;
   blunders: number;
   avgWinLoss: number;
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AnalyzedGameBundle, LoadedGame, Side } from './types/chess';
 import { SAMPLE_GAMES } from './data/sampleGames';
 import { fetchLichessGameByUrl, parsePgnToGame } from './lib/importers';
-import { CLASS_META, formatEval } from './lib/evalMath';
+import { CLASS_META, formatEval, parseElo, scoreToWhiteWinChance } from './lib/evalMath';
 import { playChessSound, soundKindForSan } from './lib/soundEffects';
 import { useSettings } from './hooks/useSettings';
 import { useGameAnalysis } from './hooks/useGameAnalysis';
@@ -135,6 +135,7 @@ export default function App() {
   const handleLoadGame = useCallback(
     (nextGame: LoadedGame, initialOrientation: Side = 'w') => {
       analysis.resetAnalysisState();
+      const restored = analysis.tryRestoreCachedAnalysis(nextGame, settings.depth);
       setIsPlaying(false);
       setHasLoadedGame(true);
       setGame(nextGame);
@@ -152,9 +153,13 @@ export default function App() {
       setReviewSide(matchedAcctSide ?? (isAccountGame ? initialOrientation : null));
       setActiveTab('coach');
       setView('board');
-      showToast('Game loaded — click Analyze to review.');
+      showToast(
+        restored
+          ? `Loaded cached Depth ${settings.depth} review.`
+          : 'Game loaded — click Analyze to review.'
+      );
     },
-    [analysis, account?.username, lastPlayer.username, showToast]
+    [analysis, account?.username, lastPlayer.username, settings.depth, showToast]
   );
 
   const handleOpenBundleAtPly = useCallback(
@@ -192,7 +197,7 @@ export default function App() {
     [analysis]
   );
 
-  // Support 1-click import from the ChessLens Chrome extension (?pgn=... or ?lichess=...)
+  // Support 1-click import from the Kairo Chrome extension (?pgn=... or ?lichess=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const pgnParam = params.get('pgn');
@@ -380,6 +385,7 @@ export default function App() {
           aiSummaryLoading={importer.careerAiLoading}
           aiSummaryError={importer.careerAiError}
           onStartScan={importer.startCareerScan}
+          onLoadDemoReview={importer.loadDemoReview}
           onStopScan={importer.stopCareerScan}
           onBackToBoard={() => setView('board')}
           onOpenGameAtPly={(bundle, ply, userSide) =>
@@ -509,24 +515,39 @@ export default function App() {
               onToggleFullscreen={handleToggleFullscreen}
             />
 
-            {analysis.analyzedMoves.length > 0 && (
-              <div className="board-eval-graph-wrap">
-                <EvalGraph
-                  analyzedMoves={analysis.analyzedMoves}
-                  currentPly={
-                    analysis.retryActive && analysis.retryTargetMove
-                      ? analysis.retryTargetMove.ply
-                      : currentPly
-                  }
-                  startWinWhite={analysis.startEval?.winChanceWhite ?? 50}
-                  reviewSide={reviewSide}
-                  onSelectPly={(ply) => {
-                    analysis.setRetryActive(false);
-                    selectPly(ply);
-                  }}
-                />
-              </div>
-            )}
+            {analysis.analyzedMoves.length > 0 && (() => {
+              const wElo = settings.ratingAdjusted ? parseElo(game?.meta.whiteElo) : null;
+              const bElo = settings.ratingAdjusted ? parseElo(game?.meta.blackElo) : null;
+              const avgRating = wElo !== null && bElo !== null ? (wElo + bElo) / 2 : null;
+              const startWinWhite =
+                analysis.startEval &&
+                (analysis.startEval.scoreCpWhite !== null || analysis.startEval.scoreMateWhite !== null)
+                  ? scoreToWhiteWinChance(
+                      analysis.startEval.scoreCpWhite,
+                      analysis.startEval.scoreMateWhite,
+                      avgRating
+                    )
+                  : analysis.startEval?.winChanceWhite ?? 50;
+              return (
+                <div className="board-eval-graph-wrap">
+                  <EvalGraph
+                    analyzedMoves={analysis.analyzedMoves}
+                    currentPly={
+                      analysis.retryActive && analysis.retryTargetMove
+                        ? analysis.retryTargetMove.ply
+                        : currentPly
+                    }
+                    startWinWhite={startWinWhite}
+                    avgRating={avgRating}
+                    reviewSide={reviewSide}
+                    onSelectPly={(ply) => {
+                      analysis.setRetryActive(false);
+                      selectPly(ply);
+                    }}
+                  />
+                </div>
+              );
+            })()}
 
             {focusMode && analysis.activeMove && (
               <div className="focus-coach-strip">
@@ -580,9 +601,8 @@ export default function App() {
               activeMove={analysis.activeMove}
               reviewSide={reviewSide}
               isAnalyzing={analysis.isAnalyzing}
-              progressDone={analysis.progressDone}
-              progressTotal={analysis.progressTotal}
               progressPct={progressPct}
+              analysisStatus={analysis.analysisStatus}
               analysisError={analysis.analysisError}
               nextKeyPly={nextKeyPly}
               previewLineKind={analysis.previewLineKind}

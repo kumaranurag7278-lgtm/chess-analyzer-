@@ -92,11 +92,13 @@ export function MiniBoard({
   const tintColor =
     classification === 'blunder'
       ? 'rgba(153, 27, 27, 0.58)'
+      : classification === 'miss'
+      ? 'rgba(224, 113, 156, 0.45)'
       : classification === 'mistake'
       ? 'rgba(248, 113, 113, 0.45)'
       : classification === 'inaccuracy'
       ? 'rgba(247, 198, 49, 0.45)'
-      : classification === 'best'
+      : classification === 'best' || classification === 'excellent'
       ? 'rgba(129, 182, 76, 0.5)'
       : 'rgba(246, 246, 105, 0.46)';
 
@@ -112,6 +114,8 @@ export function MiniBoard({
     const color =
       classification === 'blunder'
         ? '#991b1b'
+        : classification === 'miss'
+        ? '#E0719C'
         : classification === 'mistake'
         ? '#f87171'
         : '#f7c631';

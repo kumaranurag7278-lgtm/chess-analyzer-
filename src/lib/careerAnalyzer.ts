@@ -9,6 +9,7 @@ import type {
   CareerProofCard,
   CareerReport,
   CareerScanMode,
+  EngineLine,
   EndgameAudit,
   FlaggedOpening,
   GamePhase,
@@ -28,51 +29,171 @@ import type {
   WeaknessSummary,
 } from '../types/chess';
 import { findDeepestOpening, matchOpeningAtPly } from '../data/openings';
-import { aggregateAccuracy, detectPhase, EMPTY_CLASS_COUNTS, winChanceForSide } from './evalMath';
-import { buildAnalyzedMove, buildGameReport, classifyTacticalError } from './tactics';
+import {
+  aggregateAccuracy,
+  detectPhase,
+  EMPTY_CLASS_COUNTS,
+  parseElo,
+  scoreToWhiteWinChance,
+  winChanceForSide,
+} from './evalMath';
+import { buildAnalyzedMove, buildGameReport, classifyTacticalError, uciLineToSan } from './tactics';
 import { StockfishAnalyzer } from './stockfishEngine';
 
-const CACHE_KEY = 'chesslens.careerCache.v2';
+const LEGACY_CACHE_KEY = 'kairo.careerCache.v2';
+const CACHE_KEY = 'kairo.careerEvalsCache.v3';
 const MAX_CACHED_GAMES = 20;
 
-interface CacheMap {
-  [gameId: string]: AnalyzedGameBundle;
+type CompactLine = [depth: number, scoreCp: number | null, scoreMate: number | null, pvJoined: string];
+type CompactEval = [
+  scoreCpWhite: number | null,
+  scoreMateWhite: number | null,
+  winChanceWhite: number,
+  lines: CompactLine[],
+];
+
+interface CompactCacheEntry {
+  gameId: string;
+  scanMode: CareerScanMode;
+  analyzedAt: number;
+  evals: CompactEval[];
 }
 
-function readCache(): CacheMap {
+interface CompactCacheMap {
+  [gameId: string]: CompactCacheEntry;
+}
+
+const sessionBundleCache = new Map<string, AnalyzedGameBundle>();
+
+function bundleCacheKey(gameId: string, mode: CareerScanMode, ratingAdjusted: boolean): string {
+  return `${gameId}::${mode}::${ratingAdjusted ? 'r1' : 'r0'}`;
+}
+
+function compactEval(ev: PositionAnalysis): CompactEval {
+  return [
+    ev.scoreCpWhite,
+    ev.scoreMateWhite,
+    Math.round(ev.winChanceWhite * 10) / 10,
+    ev.lines.slice(0, 2).map((line) => [
+      line.depth,
+      line.scoreCp,
+      line.scoreMate,
+      line.pv.slice(0, 5).join(' '),
+    ]),
+  ];
+}
+
+function inflateEval(fen: string, compact: CompactEval): PositionAnalysis {
+  const [scoreCpWhite, scoreMateWhite, winChanceWhite, compactLines] = compact;
+  const lines: EngineLine[] = compactLines.map(([depth, scoreCp, scoreMate, pvJoined]) => {
+    const pv = pvJoined ? pvJoined.split(' ') : [];
+    return {
+      pv,
+      sanPv: pv.length > 0 ? uciLineToSan(fen, pv) : [],
+      scoreCp,
+      scoreMate,
+      winChance: scoreToWhiteWinChance(scoreCp, scoreMate),
+      depth,
+    };
+  });
+  const top = lines[0];
+  return {
+    fen,
+    lines,
+    bestMoveUci: top?.pv[0] ?? null,
+    bestMoveSan: top?.sanPv[0] ?? null,
+    winChanceWhite: top?.winChance ?? winChanceWhite,
+    scoreCpWhite,
+    scoreMateWhite,
+  };
+}
+
+function readCache(): CompactCacheMap {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw) as CacheMap;
+    return JSON.parse(raw) as CompactCacheMap;
   } catch {
     return {};
   }
 }
 
-function writeCache(map: CacheMap): void {
+function writeCache(map: CompactCacheMap): void {
+  const entries = Object.values(map)
+    .sort((a, b) => b.analyzedAt - a.analyzedAt)
+    .slice(0, MAX_CACHED_GAMES);
+
   try {
-    const entries = Object.values(map)
-      .sort((a, b) => b.analyzedAt - a.analyzedAt)
-      .slice(0, MAX_CACHED_GAMES);
-    const trimmed: CacheMap = {};
-    for (const e of entries) trimmed[e.gameId] = e;
-    localStorage.setItem(CACHE_KEY, JSON.stringify(trimmed));
+    localStorage.removeItem(LEGACY_CACHE_KEY);
   } catch {
-    // Ignore storage quota errors gracefully
+    // Ignore storage errors
+  }
+
+  while (entries.length > 0) {
+    try {
+      const trimmed: CompactCacheMap = {};
+      for (const e of entries) trimmed[e.gameId] = e;
+      localStorage.setItem(CACHE_KEY, JSON.stringify(trimmed));
+      return;
+    } catch {
+      // Evict oldest entry on QuotaExceededError instead of dropping the newest scan
+      entries.pop();
+    }
   }
 }
 
-export function getCachedGame(gameId: string, requiredMode: CareerScanMode): AnalyzedGameBundle | null {
-  const map = readCache();
-  const hit = map[gameId];
-  if (!hit) return null;
-  if (requiredMode === 'deep_hybrid' && hit.scanMode === 'fast') return null;
-  return hit;
+export function clearCareerCache(): void {
+  sessionBundleCache.clear();
+  try {
+    localStorage.removeItem(CACHE_KEY);
+    localStorage.removeItem(LEGACY_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
-export function saveCachedGame(bundle: AnalyzedGameBundle): void {
+function getCachedBundle(
+  remoteId: string,
+  loaded: LoadedGame,
+  requiredMode: CareerScanMode,
+  ratingAdjusted: boolean
+): AnalyzedGameBundle | null {
+  const exactKey = bundleCacheKey(remoteId, requiredMode, ratingAdjusted);
+  const direct = sessionBundleCache.get(exactKey);
+  if (direct) return direct;
+
+  if (requiredMode === 'fast') {
+    const deepDirect = sessionBundleCache.get(bundleCacheKey(remoteId, 'deep_hybrid', ratingAdjusted));
+    if (deepDirect) return deepDirect;
+  }
+
   const map = readCache();
-  map[bundle.gameId] = bundle;
+  const hit = map[remoteId];
+  if (!hit) return null;
+  if (requiredMode === 'deep_hybrid' && hit.scanMode === 'fast') return null;
+  if (hit.evals.length !== loaded.fens.length) return null;
+
+  const evals = hit.evals.map((c, idx) => inflateEval(loaded.fens[idx], c));
+  const bundle = assembleBundle(remoteId, loaded, evals, hit.scanMode, ratingAdjusted);
+  sessionBundleCache.set(bundleCacheKey(remoteId, hit.scanMode, ratingAdjusted), bundle);
+  return bundle;
+}
+
+function saveCareerCacheEntry(
+  gameId: string,
+  scanMode: CareerScanMode,
+  evals: PositionAnalysis[],
+  bundle: AnalyzedGameBundle,
+  ratingAdjusted: boolean
+): void {
+  sessionBundleCache.set(bundleCacheKey(gameId, scanMode, ratingAdjusted), bundle);
+  const map = readCache();
+  map[gameId] = {
+    gameId,
+    scanMode,
+    analyzedAt: bundle.analyzedAt,
+    evals: evals.map(compactEval),
+  };
   writeCache(map);
 }
 
@@ -90,16 +211,19 @@ function assembleBundle(
   gameId: string,
   game: LoadedGame,
   evals: PositionAnalysis[],
-  scanMode: CareerScanMode
+  scanMode: CareerScanMode,
+  ratingAdjusted = true
 ): AnalyzedGameBundle {
   const allSans = game.moves.map((m) => m.san);
-  const deepestOpening = findDeepestOpening(allSans);
+  const deepestOpening = findDeepestOpening(allSans, game.fens);
+  const whiteRating = ratingAdjusted ? parseElo(game.meta.whiteElo) : null;
+  const blackRating = ratingAdjusted ? parseElo(game.meta.blackElo) : null;
   const analyzedMoves: AnalyzedMove[] = [];
 
   for (let i = 0; i < game.moves.length; i++) {
     const move = game.moves[i];
     const sansUpTo = allSans.slice(0, i + 1);
-    const bookHit = matchOpeningAtPly(sansUpTo);
+    const bookHit = matchOpeningAtPly(sansUpTo, move.fenAfter);
     const isBook = bookHit !== null && i < 12;
     const openingInfo = bookHit
       ? { eco: bookHit.eco, name: bookHit.name }
@@ -114,6 +238,8 @@ function assembleBundle(
         evalAfter: evals[i + 1],
         isBook,
         openingInfo,
+        moverRating: move.side === 'w' ? whiteRating : blackRating,
+        prevOpponentWinLoss: i > 0 ? analyzedMoves[i - 1].winLoss : null,
       })
     );
   }
@@ -141,10 +267,11 @@ export async function analyzeGameForCareer(params: {
   loaded: LoadedGame;
   userSide: Side;
   mode: CareerScanMode;
+  ratingAdjusted?: boolean;
   onStatus: (label: string, fraction: number) => void;
 }): Promise<{ summary: CareerGameSummary; cached: boolean }> {
-  const { engine, remote, loaded, userSide, mode, onStatus } = params;
-  const cached = getCachedGame(remote.id, mode);
+  const { engine, remote, loaded, userSide, mode, ratingAdjusted = true, onStatus } = params;
+  const cached = getCachedBundle(remote.id, loaded, mode, ratingAdjusted);
 
   const outcome = getUserOutcome(remote.result, userSide);
   const opponent = userSide === 'w' ? remote.black : remote.white;
@@ -176,7 +303,7 @@ export async function analyzeGameForCareer(params: {
   }
 
   // Build initial bundle to identify top critical user moments
-  let bundle = assembleBundle(remote.id, loaded, evals, mode);
+  let bundle = assembleBundle(remote.id, loaded, evals, mode, ratingAdjusted);
 
   // Pass 2: Deep verification (Depth 11, MultiPV 2) on top 3 critical user mistakes/blunders
   if (mode === 'deep_hybrid') {
@@ -184,7 +311,10 @@ export async function analyzeGameForCareer(params: {
       .filter(
         (m) =>
           m.side === userSide &&
-          (m.classification === 'blunder' || m.classification === 'mistake' || m.winLoss >= 10)
+          (m.classification === 'blunder' ||
+            m.classification === 'miss' ||
+            m.classification === 'mistake' ||
+            m.winLoss >= 10)
       )
       .sort((a, b) => b.winLoss - a.winLoss)
       .slice(0, 3);
@@ -206,17 +336,38 @@ export async function analyzeGameForCareer(params: {
         onStatus(`Deep verifying key moment (${j + 1}/${toVerify.length})`, 0.68 + ((j + 1) / toVerify.length) * 0.32);
         evals[idx] = await engine.evaluatePosition(loaded.fens[idx], 11, 2);
       }
-      bundle = assembleBundle(remote.id, loaded, evals, mode);
+      bundle = assembleBundle(remote.id, loaded, evals, mode, ratingAdjusted);
     }
   }
 
-  saveCachedGame(bundle);
+  saveCareerCacheEntry(remote.id, mode, evals, bundle, ratingAdjusted);
   onStatus('Done', 1);
 
   return {
     summary: buildGameSummary(remote, bundle, userSide, opponent, opponentElo, userElo, outcome, false),
     cached: false,
   };
+}
+
+/**
+ * Assemble a `CareerGameSummary` directly from precomputed position evaluations
+ * (for example bundled demo reviews) without running Stockfish in the browser.
+ */
+export function buildCareerGameSummaryFromEvals(params: {
+  remote: RemoteGameSummary;
+  loaded: LoadedGame;
+  userSide: Side;
+  evals: PositionAnalysis[];
+  mode?: CareerScanMode;
+  ratingAdjusted?: boolean;
+}): CareerGameSummary {
+  const { remote, loaded, userSide, evals, mode = 'deep_hybrid', ratingAdjusted = true } = params;
+  const bundle = assembleBundle(remote.id, loaded, evals, mode, ratingAdjusted);
+  const outcome = getUserOutcome(remote.result, userSide);
+  const opponent = userSide === 'w' ? remote.black : remote.white;
+  const opponentElo = userSide === 'w' ? remote.blackElo : remote.whiteElo;
+  const userElo = userSide === 'w' ? remote.whiteElo : remote.blackElo;
+  return buildGameSummary(remote, bundle, userSide, opponent, opponentElo, userElo, outcome, true);
 }
 
 function classifyPatternKind(m: AnalyzedMove): CareerProofCard['patternKind'] {
@@ -286,9 +437,15 @@ function buildGameSummary(
   const reachedWinning = userMoves.some((m) => m.winBefore >= 72 || m.winAfter >= 75);
   const threwAwayWin = reachedWinning && outcome !== 'win';
 
-  // Pick the deciding moment proof (worst blunder/mistake for user, else best turning point)
+  // Pick the deciding moment proof (worst blunder/miss/mistake for user, else best turning point)
   const worstUserMove = [...userMoves]
-    .filter((m) => m.classification === 'blunder' || m.classification === 'mistake' || m.classification === 'inaccuracy')
+    .filter(
+      (m) =>
+        m.classification === 'blunder' ||
+        m.classification === 'miss' ||
+        m.classification === 'mistake' ||
+        m.classification === 'inaccuracy'
+    )
     .sort((a, b) => b.winLoss - a.winLoss)[0];
 
   const fallbackMove = [...userMoves].sort((a, b) => b.winLoss - a.winLoss)[0] ?? null;
@@ -310,6 +467,7 @@ function buildGameSummary(
     eco: bundle.report.opening?.eco ?? '',
     accuracy: stats.accuracy,
     blunders: stats.counts.blunder,
+    misses: stats.counts.miss,
     mistakes: stats.counts.mistake,
     inaccuracies: stats.counts.inaccuracy,
     threwAwayWin,
@@ -367,18 +525,18 @@ function computeDetailedMoveStats(games: CareerGameSummary[]): {
 
   const pieceMap = new Map<
     PieceCode,
-    { totalMoves: number; inaccuracies: number; mistakes: number; blunders: number; totalWinLoss: number }
+    { totalMoves: number; inaccuracies: number; mistakes: number; misses: number; blunders: number; totalWinLoss: number }
   >();
   for (const p of ['q', 'r', 'b', 'n', 'p', 'k'] as PieceCode[]) {
-    pieceMap.set(p, { totalMoves: 0, inaccuracies: 0, mistakes: 0, blunders: 0, totalWinLoss: 0 });
+    pieceMap.set(p, { totalMoves: 0, inaccuracies: 0, mistakes: 0, misses: 0, blunders: 0, totalWinLoss: 0 });
   }
 
   const phaseMap = new Map<
     GamePhase,
-    { moves: number; inaccuracies: number; mistakes: number; blunders: number; totalWinLoss: number }
+    { moves: number; inaccuracies: number; mistakes: number; misses: number; blunders: number; totalWinLoss: number }
   >();
   for (const ph of ['opening', 'middlegame', 'endgame'] as GamePhase[]) {
-    phaseMap.set(ph, { moves: 0, inaccuracies: 0, mistakes: 0, blunders: 0, totalWinLoss: 0 });
+    phaseMap.set(ph, { moves: 0, inaccuracies: 0, mistakes: 0, misses: 0, blunders: 0, totalWinLoss: 0 });
   }
 
   for (const g of games) {
@@ -393,6 +551,7 @@ function computeDetailedMoveStats(games: CareerGameSummary[]): {
       pEntry.totalWinLoss += m.winLoss;
       if (m.classification === 'inaccuracy') pEntry.inaccuracies++;
       else if (m.classification === 'mistake') pEntry.mistakes++;
+      else if (m.classification === 'miss') pEntry.misses++;
       else if (m.classification === 'blunder') pEntry.blunders++;
 
       const phEntry = phaseMap.get(m.phase)!;
@@ -400,19 +559,21 @@ function computeDetailedMoveStats(games: CareerGameSummary[]): {
       phEntry.totalWinLoss += m.winLoss;
       if (m.classification === 'inaccuracy') phEntry.inaccuracies++;
       else if (m.classification === 'mistake') phEntry.mistakes++;
+      else if (m.classification === 'miss') phEntry.misses++;
       else if (m.classification === 'blunder') phEntry.blunders++;
     }
   }
 
   const pieceErrorStats: PieceErrorStat[] = Array.from(pieceMap.entries())
     .map(([piece, s]) => {
-      const errors = s.inaccuracies + s.mistakes + s.blunders;
+      const errors = s.inaccuracies + s.mistakes + s.misses + s.blunders;
       return {
         piece,
         label: PIECE_LABELS[piece],
         totalMoves: s.totalMoves,
         inaccuracies: s.inaccuracies,
         mistakes: s.mistakes,
+        misses: s.misses,
         blunders: s.blunders,
         errorRate: s.totalMoves > 0 ? round1((errors / s.totalMoves) * 100) : 0,
         totalWinLoss: round1(s.totalWinLoss),
@@ -430,6 +591,7 @@ function computeDetailedMoveStats(games: CareerGameSummary[]): {
         moves: s.moves,
         inaccuracies: s.inaccuracies,
         mistakes: s.mistakes,
+        misses: s.misses,
         blunders: s.blunders,
         avgWinLoss: s.moves > 0 ? round1(s.totalWinLoss / s.moves) : 0,
       };
@@ -649,7 +811,9 @@ export function analyzeEndgameAudit(games: CareerGameSummary[]): {
   mistakes: TaggedMistake[];
 } {
   const middlegameLosses: number[] = [];
+  const middlegameWins: number[] = [];
   const endgameLosses: number[] = [];
+  const endgameWins: number[] = [];
   const unconvertedWinningEndgames: EndgameAudit['unconvertedWinningEndgames'] = [];
   const mistakes: TaggedMistake[] = [];
   let gamesReached = 0;
@@ -666,8 +830,13 @@ export function analyzeEndgameAudit(games: CareerGameSummary[]): {
 
     for (const m of userMoves) {
       const phase = detectPhase(m.fenBefore, m.ply);
-      if (phase === 'middlegame') middlegameLosses.push(m.winLoss);
-      else if (phase === 'endgame') endgameLosses.push(m.winLoss);
+      if (phase === 'middlegame') {
+        middlegameLosses.push(m.winLoss);
+        middlegameWins.push(m.winAfter);
+      } else if (phase === 'endgame') {
+        endgameLosses.push(m.winLoss);
+        endgameWins.push(m.winAfter);
+      }
     }
 
     const startMove = moves[firstEndgameIdx];
@@ -722,8 +891,10 @@ export function analyzeEndgameAudit(games: CareerGameSummary[]): {
     }
   }
 
-  const middlegameAccuracy = middlegameLosses.length > 0 ? aggregateAccuracy(middlegameLosses) : null;
-  const endgameAccuracy = endgameLosses.length > 0 ? aggregateAccuracy(endgameLosses) : null;
+  const middlegameAccuracy =
+    middlegameLosses.length > 0 ? aggregateAccuracy(middlegameLosses, middlegameWins) : null;
+  const endgameAccuracy =
+    endgameLosses.length > 0 ? aggregateAccuracy(endgameLosses, endgameWins) : null;
   const accuracyDrop =
     middlegameAccuracy !== null && endgameAccuracy !== null
       ? round1(middlegameAccuracy - endgameAccuracy)
@@ -844,7 +1015,11 @@ export function buildCareerReport(
 
     // Blunder timing buckets
     for (const m of userMoves) {
-      if (m.classification === 'blunder' || m.classification === 'mistake') {
+      if (
+        m.classification === 'blunder' ||
+        m.classification === 'miss' ||
+        m.classification === 'mistake'
+      ) {
         if (m.moveNumber <= 10) buckets[0].count++;
         else if (m.moveNumber <= 20) buckets[1].count++;
         else if (m.moveNumber <= 30) buckets[2].count++;

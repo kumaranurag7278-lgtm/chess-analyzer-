@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { countPiecesOnBoard, parseTablebaseResponse } from './tablebase';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  clearTablebaseCache,
+  countPiecesOnBoard,
+  parseTablebaseResponse,
+  queryLichessTablebase,
+} from './tablebase';
 
 describe('tablebase', () => {
   it('counts pieces on the board accurately', () => {
@@ -54,5 +59,53 @@ describe('tablebase', () => {
   it('returns null when moves array is empty', () => {
     const fen = '8/8/8/8/8/4K3/8/4k3 w - - 0 1';
     expect(parseTablebaseResponse(fen, { category: 'draw', dtm: null, moves: [] })).toBeNull();
+  });
+
+  describe('cache and offline circuit breaker', () => {
+    beforeEach(() => {
+      clearTablebaseCache();
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('caches valid responses by position key without refetching', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          category: 'win',
+          dtm: 11,
+          moves: [{ uci: 'e2f2', san: 'Rf2', category: 'loss', dtm: -10 }],
+        }),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const fen1 = '8/8/8/8/8/4K3/4R3/4k3 w - - 0 1';
+      const fen2SamePosDiffClocks = '8/8/8/8/8/4K3/4R3/4k3 w - - 4 22';
+
+      const first = await queryLichessTablebase(fen1);
+      const second = await queryLichessTablebase(fen2SamePosDiffClocks);
+      expect(first?.bestMoveSan).toBe('Rf2');
+      expect(second?.bestMoveSan).toBe('Rf2');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('trips the cooldown breaker on network failure or 429 so Stockfish is not stalled', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const fenA = '8/8/8/8/8/4K3/4R3/4k3 w - - 0 1';
+      const fenB = '8/8/8/8/8/4K3/3R4/4k3 w - - 0 1';
+
+      expect(await queryLichessTablebase(fenA)).toBeNull();
+      expect(await queryLichessTablebase(fenB)).toBeNull();
+      // Second distinct position skipped immediately while circuit breaker is open
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

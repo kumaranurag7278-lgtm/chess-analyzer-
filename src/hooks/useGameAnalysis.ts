@@ -11,9 +11,68 @@ import type {
 } from '../types/chess';
 import { findDeepestOpening, matchOpeningAtPly } from '../data/openings';
 import { StockfishAnalyzer } from '../lib/stockfishEngine';
+import {
+  getCachedGameEvals,
+  getGameFensKey,
+  saveCachedGameEvals,
+} from '../lib/analysisCache';
+import { parseElo } from '../lib/evalMath';
 import { buildAnalyzedMove, buildGameReport } from '../lib/tactics';
 import { generateAiGameSummary, generateAiMoveExplanation } from '../lib/aiCoach';
 import { playChessSound, soundKindForSan } from '../lib/soundEffects';
+
+const STANDARD_START_PREFIX = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR ';
+
+function assembleGameAnalysis(
+  game: LoadedGame,
+  evals: Array<PositionAnalysis | undefined>,
+  ratingAdjusted: boolean
+): {
+  startEval: PositionAnalysis | null;
+  analyzedMoves: AnalyzedMove[];
+  report: GameReport | null;
+} {
+  const startEval = evals[0] ?? null;
+  const allSans = game.moves.map((m) => m.san);
+  const deepestOpening = findDeepestOpening(allSans, game.fens);
+  const whiteRating = ratingAdjusted ? parseElo(game.meta.whiteElo) : null;
+  const blackRating = ratingAdjusted ? parseElo(game.meta.blackElo) : null;
+  const builtMoves: AnalyzedMove[] = [];
+
+  for (let i = 0; i < game.moves.length; i++) {
+    const evalBefore = evals[i];
+    const evalAfter = evals[i + 1];
+    if (!evalBefore || !evalAfter) break;
+
+    const move = game.moves[i];
+    const sansUpTo = allSans.slice(0, i + 1);
+    const bookHit = matchOpeningAtPly(sansUpTo, move.fenAfter);
+    const isBook = bookHit !== null && i < 12;
+    const openingInfo = bookHit
+      ? { eco: bookHit.eco, name: bookHit.name }
+      : deepestOpening && i + 1 <= deepestOpening.lastBookPly
+      ? { eco: deepestOpening.eco, name: deepestOpening.name }
+      : null;
+
+    builtMoves.push(
+      buildAnalyzedMove({
+        move,
+        evalBefore,
+        evalAfter,
+        isBook,
+        openingInfo,
+        moverRating: move.side === 'w' ? whiteRating : blackRating,
+        prevOpponentWinLoss: i > 0 ? builtMoves[i - 1].winLoss : null,
+      })
+    );
+  }
+
+  return {
+    startEval,
+    analyzedMoves: builtMoves,
+    report: builtMoves.length > 0 ? buildGameReport(game, builtMoves) : null,
+  };
+}
 
 export interface VariationMove {
   san: string;
@@ -52,9 +111,12 @@ export function useGameAnalysis({
   showToast,
 }: UseGameAnalysisParams) {
   const engineRef = useRef<StockfishAnalyzer | null>(null);
+  const rawEvalsRef = useRef<{ fensKey: string; depth: number; evals: PositionAnalysis[] } | null>(null);
+  const prevRatingAdjustedRef = useRef(settings.ratingAdjusted);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [progressDone, setProgressDone] = useState(0);
   const [progressTotal, setProgressTotal] = useState(0);
+  const [analysisStatus, setAnalysisStatus] = useState('');
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [startEval, setStartEval] = useState<PositionAnalysis | null>(null);
   const [analyzedMoves, setAnalyzedMoves] = useState<AnalyzedMove[]>([]);
@@ -128,9 +190,11 @@ export function useGameAnalysis({
 
   const resetAnalysisState = useCallback(() => {
     engineRef.current?.cancel();
+    rawEvalsRef.current = null;
     setIsAnalyzing(false);
     setProgressDone(0);
     setProgressTotal(0);
+    setAnalysisStatus('');
     setAnalysisError(null);
     setStartEval(null);
     setAnalyzedMoves([]);
@@ -149,6 +213,36 @@ export function useGameAnalysis({
     exitBotMode();
   }, [clearVariation, exitBotMode]);
 
+  const applyRawEvals = useCallback(
+    (targetGame: LoadedGame, depth: number, evals: PositionAnalysis[], ratingAdjusted: boolean) => {
+      rawEvalsRef.current = { fensKey: getGameFensKey(targetGame), depth, evals };
+      const assembled = assembleGameAnalysis(targetGame, evals, ratingAdjusted);
+      setStartEval(assembled.startEval);
+      setAnalyzedMoves(assembled.analyzedMoves);
+      setReport(assembled.report);
+      return assembled;
+    },
+    []
+  );
+
+  const tryRestoreCachedAnalysis = useCallback(
+    (targetGame: LoadedGame, depth: number): boolean => {
+      const cached = getCachedGameEvals(targetGame, depth);
+      if (!cached) return false;
+      applyRawEvals(targetGame, depth, cached, settings.ratingAdjusted);
+      return true;
+    },
+    [applyRawEvals, settings.ratingAdjusted]
+  );
+
+  useEffect(() => {
+    if (prevRatingAdjustedRef.current === settings.ratingAdjusted) return;
+    prevRatingAdjustedRef.current = settings.ratingAdjusted;
+    const raw = rawEvalsRef.current;
+    if (!raw || raw.fensKey !== getGameFensKey(game)) return;
+    applyRawEvals(game, raw.depth, raw.evals, settings.ratingAdjusted);
+  }, [settings.ratingAdjusted, game, applyRawEvals]);
+
   const loadAnalyzedBundle = useCallback(
     (
       bundle: AnalyzedGameBundle,
@@ -158,6 +252,7 @@ export function useGameAnalysis({
       retryPliesOverride?: number[]
     ) => {
       engineRef.current?.cancel();
+      rawEvalsRef.current = null;
       setIsAnalyzing(false);
       setAnalysisError(null);
       setAiMoveError(null);
@@ -194,52 +289,79 @@ export function useGameAnalysis({
 
   const startAnalyze = useCallback(async () => {
     if (isAnalyzing) return;
+
+    // Serve instantaneously from raw evaluation cache when available for this game + depth
+    const cached = getCachedGameEvals(game, settings.depth);
+    if (cached) {
+      resetAnalysisState();
+      const assembled = applyRawEvals(game, settings.depth, cached, settings.ratingAdjusted);
+      onAnalysisReady(
+        assembled.analyzedMoves.length > 0 ? assembled.report?.turningPoints[0] ?? 1 : null
+      );
+      showToast(`Loaded cached Depth ${settings.depth} review.`);
+      return;
+    }
+
     resetAnalysisState();
     setIsAnalyzing(true);
     setProgressDone(0);
     setProgressTotal(game.fens.length);
+    setAnalysisStatus('Starting Stockfish…');
 
     if (!engineRef.current) {
       engineRef.current = new StockfishAnalyzer();
     }
 
     try {
-      const evals = await engineRef.current.analyzeGame(game, settings.depth, (done, total) => {
-        setProgressDone(done);
-        setProgressTotal(total);
+      const allSans = game.moves.map((m) => m.san);
+      const isStandardStart =
+        game.fens.length > 0 && game.fens[0].startsWith(STANDARD_START_PREFIX);
+      const bookMask = game.fens.map((_, i) => {
+        if (i === 0) return isStandardStart;
+        if (i <= 12) return matchOpeningAtPly(allSans.slice(0, i), game.fens[i]) !== null;
+        return false;
       });
 
-      const allSans = game.moves.map((m) => m.san);
-      const deepestOpening = findDeepestOpening(allSans);
-      const builtMoves: AnalyzedMove[] = [];
+      let lastReportLen = 0;
+      const evals = await engineRef.current.analyzeGame(
+        game,
+        settings.depth,
+        (done, total) => {
+          setProgressDone(done);
+          setProgressTotal(total);
+        },
+        {
+          bookMask,
+          onPositionUpdate: (partialEvals, meta) => {
+            setAnalysisStatus(meta.label);
+            const assembled = assembleGameAnalysis(game, partialEvals, settings.ratingAdjusted);
+            if (assembled.startEval) {
+              setStartEval(assembled.startEval);
+            }
+            if (assembled.analyzedMoves.length > 0) {
+              setAnalyzedMoves(assembled.analyzedMoves);
+              const len = assembled.analyzedMoves.length;
+              if (
+                meta.pass === 'refining' ||
+                len === game.moves.length ||
+                len - lastReportLen >= 5 ||
+                lastReportLen === 0
+              ) {
+                lastReportLen = len;
+                setReport(assembled.report);
+              }
+            }
+          },
+        }
+      );
 
-      for (let i = 0; i < game.moves.length; i++) {
-        const move = game.moves[i];
-        const sansUpTo = allSans.slice(0, i + 1);
-        const bookHit = matchOpeningAtPly(sansUpTo);
-        const isBook = bookHit !== null && i < 12;
-        const openingInfo = bookHit
-          ? { eco: bookHit.eco, name: bookHit.name }
-          : deepestOpening && i + 1 <= deepestOpening.lastBookPly
-          ? { eco: deepestOpening.eco, name: deepestOpening.name }
-          : null;
-
-        builtMoves.push(
-          buildAnalyzedMove({
-            move,
-            evalBefore: evals[i],
-            evalAfter: evals[i + 1],
-            isBook,
-            openingInfo,
-          })
-        );
-      }
-
-      const builtReport = buildGameReport(game, builtMoves);
-      setStartEval(evals[0]);
-      setAnalyzedMoves(builtMoves);
-      setReport(builtReport);
-      onAnalysisReady(builtMoves.length > 0 ? builtReport.turningPoints[0] ?? 1 : null);
+      saveCachedGameEvals(game, settings.depth, evals);
+      const finalAssembled = applyRawEvals(game, settings.depth, evals, settings.ratingAdjusted);
+      onAnalysisReady(
+        finalAssembled.analyzedMoves.length > 0
+          ? finalAssembled.report?.turningPoints[0] ?? 1
+          : null
+      );
       showToast('Game Review complete.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Analysis failed.';
@@ -248,8 +370,18 @@ export function useGameAnalysis({
       }
     } finally {
       setIsAnalyzing(false);
+      setAnalysisStatus('');
     }
-  }, [game, isAnalyzing, resetAnalysisState, settings.depth, onAnalysisReady, showToast]);
+  }, [
+    applyRawEvals,
+    game,
+    isAnalyzing,
+    onAnalysisReady,
+    resetAnalysisState,
+    settings.depth,
+    settings.ratingAdjusted,
+    showToast,
+  ]);
 
   const cancelAnalyze = useCallback(() => {
     engineRef.current?.cancel();
@@ -641,7 +773,9 @@ export function useGameAnalysis({
       .filter(
         (m) =>
           (!reviewSide || m.side === reviewSide) &&
-          (m.classification === 'blunder' || m.classification === 'mistake')
+          (m.classification === 'blunder' ||
+            m.classification === 'miss' ||
+            m.classification === 'mistake')
       )
       .map((m) => m.ply);
     if (mistakes.length === 0) {
@@ -749,6 +883,7 @@ export function useGameAnalysis({
     isAnalyzing,
     progressDone,
     progressTotal,
+    analysisStatus,
     analysisError,
     startEval,
     analyzedMoves,
@@ -774,6 +909,7 @@ export function useGameAnalysis({
     aiSummaryLoading,
     aiSummaryError,
     resetAnalysisState,
+    tryRestoreCachedAnalysis,
     loadAnalyzedBundle,
     startAnalyze,
     cancelAnalyze,

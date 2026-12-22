@@ -259,7 +259,12 @@ export function WalkthroughReel({
 
   const m = clip.move;
   const meta = CLASS_META[m.classification];
-  const verdictColor = m.classification === 'blunder' ? '#b91c1c' : '#f87171';
+  const verdictColor =
+    m.classification === 'blunder'
+      ? '#b91c1c'
+      : m.classification === 'miss'
+      ? '#E0719C'
+      : '#f87171';
 
   return (
     <div className="reel-shell">
@@ -340,7 +345,12 @@ export function WalkthroughReel({
           {clips.map((c, idx) => {
             const isPast = idx < clipIdx || finished;
             const isCurrent = idx === clipIdx && !finished;
-            const dotColor = c.move.classification === 'blunder' ? '#b91c1c' : '#f87171';
+            const dotColor =
+              c.move.classification === 'blunder'
+                ? '#b91c1c'
+                : c.move.classification === 'miss'
+                ? '#E0719C'
+                : '#f87171';
             return (
               <button
                 key={c.id}

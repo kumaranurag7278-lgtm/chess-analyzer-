@@ -1,17 +1,13 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Award,
   BookOpen,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  ExternalLink,
-  Flag,
   Layers,
   Loader2,
   MessageSquare,
@@ -25,136 +21,28 @@ import {
 import type {
   AnalyzedGameBundle,
   CareerGameSummary,
-  CareerProofCard,
   CareerReport,
   CareerScanMode,
   MistakeCategory,
-  MoveClass,
-  TaggedMistake,
 } from '../types/chess';
-import { CLASS_META, winChanceForSide } from '../lib/evalMath';
+import { CLASS_META, classTextColor, ORDERED_MOVE_CLASSES, winChanceForSide } from '../lib/evalMath';
 import { buildCareerReport } from '../lib/careerAnalyzer';
-import { MiniBoard } from './MiniBoard';
 import { MoveBadge } from './MoveBadge';
+import {
+  buildCategoryAdvice,
+  CATEGORY_META,
+  describeMistakeSentence,
+  formatTimeControlLabel,
+} from './review/reviewHelpers';
+import { MistakeProofsTab } from './review/MistakeProofsTab';
+import { OpeningsEndgamesTab } from './review/OpeningsEndgamesTab';
+import { GamesWalkthroughTab } from './review/GamesWalkthroughTab';
 
-const ORDERED_CLASSES: MoveClass[] = [
-  'brilliant',
-  'great',
-  'best',
-  'good',
-  'book',
-  'inaccuracy',
-  'mistake',
-  'blunder',
-];
+const ORDERED_CLASSES = ORDERED_MOVE_CLASSES;
 
 type ReviewTab = 'overview' | 'proofs' | 'openings' | 'games';
 type ColorFilter = 'all' | 'w' | 'b';
 type WindowFilter = 'last5' | 'last10' | 'all';
-
-const CATEGORY_META: Record<
-  MistakeCategory,
-  {
-    title: string;
-    color: string;
-    bigUnit: (count: number) => string;
-    strengthTitle: string;
-    strengthCopy: string;
-  }
-> = {
-  thrown_win: {
-    title: 'Thrown Wins',
-    color: '#b01c1c',
-    bigUnit: (n) => `${n} winning position${n === 1 ? '' : 's'} thrown away`,
-    strengthTitle: 'Closing Out Winning Games',
-    strengthCopy: 'When you get ahead, you convert your advantage cleanly without collapsing.',
-  },
-  opening: {
-    title: 'Opening Leaks',
-    color: '#d5a47d',
-    bigUnit: (n) => `${n} opening mistake${n === 1 ? '' : 's'} costing Win%`,
-    strengthTitle: 'Solid Opening Play',
-    strengthCopy: 'You reach playable middlegames out of the opening without early traps.',
-  },
-  tactics: {
-    title: 'Tactical Errors',
-    color: '#e58f2a',
-    bigUnit: (n) => `${n} tactical blunder${n === 1 ? '' : 's'} & missed shot${n === 1 ? '' : 's'}`,
-    strengthTitle: 'Sharp Tactical Vision',
-    strengthCopy: 'You keep pieces defended and spot tactical shots reliably.',
-  },
-  endgame: {
-    title: 'Endgame Slips',
-    color: '#5c8bb0',
-    bigUnit: (n) => `${n} endgame error${n === 1 ? '' : 's'}`,
-    strengthTitle: 'Strong Endgame Technique',
-    strengthCopy: 'Your accuracy holds up well when the queens come off.',
-  },
-};
-
-function formatTimeControlLabel(tc?: string): string {
-  if (!tc) return 'Unknown';
-  const base = parseInt(tc.split('+')[0], 10);
-  if (Number.isNaN(base)) return tc;
-  if (base < 180) return 'Bullet';
-  if (base < 600) return 'Blitz';
-  if (base < 1800) return 'Rapid';
-  return 'Classical';
-}
-
-function describeMistakeSentence(m: TaggedMistake, game?: CareerGameSummary): string {
-  const moveLabel = m.moveNumber
-    ? `Move ${m.moveNumber}${game?.userSide === 'b' ? '...' : '.'} ${m.san ?? ''}`
-    : `Ply ${m.ply}`;
-  const loss = `${m.winLoss.toFixed(1)}% Win% lost`;
-  if (m.category === 'thrown_win') {
-    return `${moveLabel} collapsed a winning position (${loss})${m.bestMoveSan ? `; ${m.bestMoveSan} kept control` : ''}.`;
-  }
-  if (m.category === 'opening') {
-    return `${moveLabel} left you behind out of the opening (${loss})${m.bestMoveSan ? `; ${m.bestMoveSan} was stronger` : ''}.`;
-  }
-  if (m.category === 'tactics') {
-    const sub =
-      m.tacticalSubtype === 'hanging'
-        ? 'left a piece hanging'
-        : m.tacticalSubtype === 'fork'
-          ? 'allowed a fork'
-          : 'missed a tactic';
-    return `${moveLabel} ${sub} (${loss})${m.bestMoveSan ? `; ${m.bestMoveSan} was best` : ''}.`;
-  }
-  return `${moveLabel} slipped in the endgame (${loss})${m.bestMoveSan ? `; ${m.bestMoveSan} held the edge` : ''}.`;
-}
-
-function buildCategoryAdvice(category: MistakeCategory, report: CareerReport): string {
-  if (category === 'thrown_win') {
-    return "When you're ahead, check the opponent's best reply before every move. Scan for checks, captures, and counter-attacks first, and trade down into a safe endgame.";
-  }
-  if (category === 'opening') {
-    const worst = [...report.flaggedOpenings].sort((a, b) => a.avgWinAtPly24 - b.avgWinAtPly24)[0];
-    if (worst) {
-      const bookNote = worst.firstNonBookMove
-        ? ` Focus on Move ${worst.firstNonBookMove.moveNumber}, where you left book with ${worst.firstNonBookMove.san} (-${worst.firstNonBookMove.winLoss.toFixed(1)}% Win%${worst.firstNonBookMove.bestMoveSan ? `; ${worst.firstNonBookMove.bestMoveSan} was stronger` : ''}).`
-        : '';
-      return `Study the ${worst.name} (${worst.eco}) — you averaged ${worst.avgWinAtPly24}% Win% at move 12 across ${worst.games} games.${bookNote}`;
-    }
-    return 'Review your opening moves up to move 12, develop knights and bishops toward the center, and castle early before starting flank attacks.';
-  }
-  if (category === 'tactics') {
-    const { hanging, fork, missed } = report.tacticalBreakdown;
-    const parts: string[] = [];
-    if (hanging.length > 0) parts.push(`${hanging.length} hanging-piece`);
-    if (fork.length > 0) parts.push(`${fork.length} fork`);
-    if (missed.length > 0) parts.push(`${missed.length} missed-tactic`);
-    const summary = parts.length > 0 ? ` (${parts.join(', ')})` : '';
-    return `Before every move, do a 2-second blunder check${summary}: make sure no piece worth 3+ is undefended, watch for knight/queen forks, and check if your opponent left a free piece or mate.`;
-  }
-  const eg = report.endgameAudit;
-  const egNote =
-    eg.endgameAccuracy !== null && eg.middlegameAccuracy !== null
-      ? ` Your endgame accuracy (${eg.endgameAccuracy}%) is below your middlegame (${eg.middlegameAccuracy}%).`
-      : '';
-  return `Activate your king immediately in the endgame, keep rooks behind passed pawns, and calculate pawn races carefully.${egNote}`;
-}
 
 interface PlayerReviewViewProps {
   report: CareerReport | null;
@@ -175,6 +63,7 @@ interface PlayerReviewViewProps {
     count: 5 | 10 | 15;
     mode: CareerScanMode;
   }) => void;
+  onLoadDemoReview: () => void;
   onStopScan: () => void;
   onBackToBoard: () => void;
   onOpenGameAtPly: (bundle: AnalyzedGameBundle, ply: number, userSide: 'w' | 'b') => void;
@@ -203,6 +92,7 @@ export function PlayerReviewView({
   aiSummaryLoading,
   aiSummaryError,
   onStartScan,
+  onLoadDemoReview,
   onStopScan,
   onBackToBoard,
   onOpenGameAtPly,
@@ -277,101 +167,6 @@ export function PlayerReviewView({
     if (!username.trim() || isScanning) return;
     setTab('overview');
     onStartScan({ platform, username: username.trim(), count, mode });
-  };
-
-  const renderProofCard = (p: CareerProofCard, compact = false) => {
-    const gameSummary = findGame(p.gameId);
-    const meta = CLASS_META[p.classification];
-    const badgeColor = p.classification === 'blunder' ? '#ef4444' : meta.color;
-    const cardKey = `${p.gameId}-${p.ply}`;
-    const showingFix = Boolean(showFixSet[cardKey]);
-
-    return (
-      <div key={cardKey} className={`proof-card ${compact ? 'compact' : ''}`}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, alignItems: 'center' }}>
-          <MiniBoard
-            fen={showingFix ? p.fenBefore : p.fenAfter}
-            orientation={p.userSide}
-            lastMove={
-              showingFix
-                ? p.bestMoveUci && p.bestMoveUci.length >= 4
-                  ? [p.bestMoveUci.slice(0, 2), p.bestMoveUci.slice(2, 4)]
-                  : undefined
-                : [p.from, p.to]
-            }
-            bestMoveUci={showingFix ? p.bestMoveUci : null}
-            refutationUci={showingFix ? null : p.refutationFirstUci}
-            classification={showingFix ? 'best' : p.classification}
-            size={compact ? 136 : 158}
-            onClick={() => gameSummary && onOpenGameAtPly(gameSummary.bundle, p.ply, p.userSide)}
-            title="Click to open this position on the full board"
-          />
-          {p.bestMoveUci && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ width: '100%', padding: '3px 6px', fontSize: '0.7rem' }}
-              onClick={() => toggleProofFix(cardKey)}
-            >
-              {showingFix ? `Show ${p.san} (Mistake)` : `Show Fix (${p.bestMoveSan ?? 'Best'})`}
-            </button>
-          )}
-        </div>
-
-        <div className="proof-content">
-          <div className="proof-top-row">
-            <span className={`result-box ${p.outcome}`} style={{ width: 20, height: 20, fontSize: '0.78rem' }}>
-              {p.outcome === 'win' ? '+' : p.outcome === 'loss' ? '−' : '='}
-            </span>
-            <span className="proof-opponent">
-              vs <strong>{p.opponent}</strong>
-              {p.opponentElo ? ` (${p.opponentElo})` : ''}
-            </span>
-            <span className="proof-move-tag" style={{ backgroundColor: meta.color }}>
-              {meta.symbol} {p.moveNumber}
-              {p.userSide === 'w' ? '.' : '...'} {p.san}
-            </span>
-            {p.deepVerified && (
-              <span className="verified-pill" title="Verified">
-                <CheckCircle2 size={11} />
-                Verified
-              </span>
-            )}
-          </div>
-
-          <div className="proof-headline" style={{ color: badgeColor }}>
-            {p.headline}
-          </div>
-          <p className="proof-copy">{p.explanation}</p>
-
-          <div className="proof-fix">
-            <strong style={{ color: '#9ed367' }}>Fix: </strong>
-            {p.fixText}
-          </div>
-
-          <div className="proof-actions">
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={!gameSummary}
-              onClick={() => gameSummary && onOpenGameAtPly(gameSummary.bundle, p.ply, p.userSide)}
-            >
-              <ExternalLink size={13} />
-              Open Game
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              disabled={!gameSummary}
-              onClick={() => gameSummary && onRetryProof(gameSummary.bundle, p.ply, p.userSide)}
-            >
-              <Target size={13} />
-              Retry
-            </button>
-          </div>
-        </div>
-      </div>
-    );
   };
 
   const maxBucket = Math.max(1, ...(report?.blunderBuckets.map((b) => b.count) ?? [1]));
@@ -451,10 +246,23 @@ export function PlayerReviewView({
           </select>
 
           {!isScanning ? (
-            <button type="submit" className="btn btn-primary" disabled={!username.trim()}>
-              <Search size={14} />
-              Start Review
-            </button>
+            <>
+              <button type="submit" className="btn btn-primary" disabled={!username.trim()}>
+                <Search size={14} />
+                Start Review
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setTab('overview');
+                  onLoadDemoReview();
+                }}
+              >
+                <Play size={13} />
+                Try a demo review
+              </button>
+            </>
           ) : (
             <button type="button" className="btn btn-danger" onClick={onStopScan}>
               <StopIcon size={12} fill="currentColor" />
@@ -473,7 +281,7 @@ export function PlayerReviewView({
                 <Loader2 size={15} className="spin" />
                 Game {scanGameIndex} of {scanGameTotal} · {scanStatus}
               </span>
-              <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
+              <span style={{ color: 'var(--accent)' }}>
                 {overallPct}%
               </span>
             </div>
@@ -495,6 +303,17 @@ export function PlayerReviewView({
               Enter your Chess.com or Lichess username above to scan your last 5–15 games and get
               piece-by-piece accuracy, mistake breakdowns, and practice drills.
             </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setTab('overview');
+                onLoadDemoReview();
+              }}
+            >
+              <Play size={14} />
+              Try a demo review (10 sample games)
+            </button>
           </div>
         )}
 
@@ -720,6 +539,7 @@ export function PlayerReviewView({
                         <span className="hint-text">
                           {filteredReport.moveQualityTotals.inaccuracy} inaccuracies ·{' '}
                           {filteredReport.moveQualityTotals.mistake} mistakes ·{' '}
+                          {filteredReport.moveQualityTotals.miss} misses ·{' '}
                           {filteredReport.moveQualityTotals.blunder} blunders
                         </span>
                       </div>
@@ -731,12 +551,13 @@ export function PlayerReviewView({
                               ? Math.round((countVal / filteredReport.totalUserMoves) * 100)
                               : 0;
                           const m = CLASS_META[cls];
+                          const fgColor = classTextColor(cls);
                           return (
                             <div key={cls} className="quality-stat-chip">
                               <MoveBadge classification={cls} size={18} />
                               <div className="quality-stat-meta">
                                 <span className="quality-stat-name">{m.label}</span>
-                                <span className="quality-stat-nums" style={{ color: countVal > 0 ? m.color : 'var(--text-muted)' }}>
+                                <span className="quality-stat-nums" style={{ color: countVal > 0 ? fgColor : 'var(--text-muted)' }}>
                                   {countVal} <span className="hint-text">({pct}%)</span>
                                 </span>
                               </div>
@@ -764,6 +585,7 @@ export function PlayerReviewView({
                               <th className="num">Moves</th>
                               <th className="num">Inaccuracies</th>
                               <th className="num">Mistakes</th>
+                              <th className="num">Misses</th>
                               <th className="num">Blunders</th>
                               <th className="num">Error rate</th>
                               <th className="num">Win% lost</th>
@@ -780,7 +602,10 @@ export function PlayerReviewView({
                                 <td className="num" style={{ color: ps.mistakes > 0 ? '#E58F2A' : 'var(--text-muted)' }}>
                                   {ps.mistakes}
                                 </td>
-                                <td className="num" style={{ color: ps.blunders > 0 ? '#B01C1C' : 'var(--text-muted)' }}>
+                                <td className="num" style={{ color: ps.misses > 0 ? '#E0719C' : 'var(--text-muted)' }}>
+                                  {ps.misses}
+                                </td>
+                                <td className="num" style={{ color: ps.blunders > 0 ? '#F87171' : 'var(--text-muted)' }}>
                                   {ps.blunders}
                                 </td>
                                 <td className="num">{ps.errorRate}%</td>
@@ -798,7 +623,8 @@ export function PlayerReviewView({
                             <strong>What to practice: </strong>
                             Your <strong>{filteredReport.pieceErrorStats[0].label}</strong> moves caused{' '}
                             {filteredReport.pieceErrorStats[0].inaccuracies} inaccuracies,{' '}
-                            {filteredReport.pieceErrorStats[0].mistakes} mistakes, and{' '}
+                            {filteredReport.pieceErrorStats[0].mistakes} mistakes,{' '}
+                            {filteredReport.pieceErrorStats[0].misses} misses, and{' '}
                             {filteredReport.pieceErrorStats[0].blunders} blunders ({filteredReport.pieceErrorStats[0].errorRate}% error rate).
                             {filteredReport.pieceErrorStats[0].piece === 'n'
                               ? ' Check opponent pawn pushes and knight outposts before jumping in.'
@@ -819,7 +645,7 @@ export function PlayerReviewView({
                     <div className="career-panel">
                       <div className="career-panel-head">
                         <h2>Errors by game phase</h2>
-                        <span className="hint-text">Where inaccuracies, mistakes, and blunders happen</span>
+                        <span className="hint-text">Where inaccuracies, mistakes, misses, and blunders happen</span>
                       </div>
                       <div className="career-table-wrap">
                         <table className="career-table">
@@ -829,6 +655,7 @@ export function PlayerReviewView({
                               <th className="num">Moves</th>
                               <th className="num">Inaccuracies</th>
                               <th className="num">Mistakes</th>
+                              <th className="num">Misses</th>
                               <th className="num">Blunders</th>
                               <th className="num">Avg Win% loss / move</th>
                             </tr>
@@ -844,7 +671,10 @@ export function PlayerReviewView({
                                 <td className="num" style={{ color: ph.mistakes > 0 ? '#E58F2A' : 'var(--text-muted)' }}>
                                   {ph.mistakes}
                                 </td>
-                                <td className="num" style={{ color: ph.blunders > 0 ? '#B01C1C' : 'var(--text-muted)' }}>
+                                <td className="num" style={{ color: ph.misses > 0 ? '#E0719C' : 'var(--text-muted)' }}>
+                                  {ph.misses}
+                                </td>
+                                <td className="num" style={{ color: ph.blunders > 0 ? '#F87171' : 'var(--text-muted)' }}>
                                   {ph.blunders}
                                 </td>
                                 <td className="num">{ph.avgWinLoss}%</td>
@@ -1248,224 +1078,38 @@ export function PlayerReviewView({
 
             {/* TAB 2: MISTAKE PROOFS */}
             {tab === 'proofs' && (
-              <div className="career-section">
-                {report.patterns.length === 0 ? (
-                  <div className="career-empty">
-                    <CheckCircle2 size={34} color="#81b64c" />
-                    <h2>Clean Games!</h2>
-                    <p>No major recurring blunder patterns found in these matches.</p>
-                  </div>
-                ) : (
-                  report.patterns.map((pat) => (
-                    <div key={pat.kind} className={`career-panel severity-${pat.severity}`}>
-                      <div className="career-panel-head">
-                        <div>
-                          <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <AlertTriangle
-                              size={17}
-                              color={
-                                pat.severity === 'high'
-                                  ? '#ef4444'
-                                  : pat.severity === 'medium'
-                                  ? '#f87171'
-                                  : '#f7c631'
-                              }
-                            />
-                            {pat.title}
-                          </h2>
-                          <span className="hint-text">{pat.summary}</span>
-                        </div>
-                        <span className="pattern-badge">
-                          {pat.totalCount}x in {pat.gameCount} game{pat.gameCount === 1 ? '' : 's'}
-                        </span>
-                      </div>
-
-                      <div className="proof-list">
-                        {pat.proofs.map((proof) => renderProofCard(proof))}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+              <MistakeProofsTab
+                report={report}
+                showFixSet={showFixSet}
+                findGame={findGame}
+                onToggleFix={toggleProofFix}
+                onOpenGameAtPly={onOpenGameAtPly}
+                onRetryProof={onRetryProof}
+              />
             )}
 
             {/* TAB 3: OPENINGS & ENDGAMES */}
             {tab === 'openings' && (
-              <div className="career-section">
-                <div className="career-panel">
-                  <div className="career-panel-head">
-                    <h2>Opening Performance</h2>
-                    <span className="hint-text">Sorted by games played</span>
-                  </div>
-                  <div style={{ overflowX: 'auto' }}>
-                    <table className="career-table">
-                      <thead>
-                        <tr>
-                          <th>Opening</th>
-                          <th className="num">Games</th>
-                          <th className="num">W–L–D</th>
-                          <th className="num">Win %</th>
-                          <th className="num">Avg Acc</th>
-                          <th />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {report.openings.map((o) => {
-                          const worst = findGame(o.worstGameId);
-                          return (
-                            <tr key={o.key}>
-                              <td>
-                                <strong>{o.name}</strong>{' '}
-                                {o.eco && <span className="hint-text">({o.eco})</span>}
-                              </td>
-                              <td className="num">{o.games}</td>
-                              <td className="num">
-                                <span style={{ color: '#81b64c' }}>{o.wins}</span>–
-                                <span style={{ color: '#ef4444' }}>{o.losses}</span>–
-                                <span style={{ color: 'var(--text-muted)' }}>{o.draws}</span>
-                              </td>
-                              <td
-                                className="num"
-                                style={{
-                                  color:
-                                    o.winRate >= 60
-                                      ? '#81b64c'
-                                      : o.winRate <= 35
-                                      ? '#ef4444'
-                                      : 'var(--text)',
-                                }}
-                              >
-                                {o.winRate}%
-                              </td>
-                              <td className="num">{o.avgAccuracy}%</td>
-                              <td style={{ textAlign: 'right' }}>
-                                {worst && o.worstProof && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() =>
-                                      onOpenGameAtPly(worst.bundle, o.worstProof!.ply, worst.userSide)
-                                    }
-                                  >
-                                    Worst game
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Endgame Audit */}
-                <div className="career-panel">
-                  <div className="career-panel-head">
-                    <h2>
-                      <Flag size={16} style={{ marginRight: 6, verticalAlign: 'middle' }} />
-                      Endgame Conversion Audit
-                    </h2>
-                  </div>
-                  <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
-                    <div className="kpi-card">
-                      <div className="kpi-label">Endgames Reached</div>
-                      <div className="kpi-value">{report.endgame.gamesReached}</div>
-                    </div>
-                    <div className="kpi-card">
-                      <div className="kpi-label">Winning Endgames Converted</div>
-                      <div className="kpi-value">
-                        {report.endgame.converted}/{report.endgame.winningReached}
-                      </div>
-                      <div className="kpi-sub">
-                        {report.endgame.conversionRate !== null
-                          ? `${report.endgame.conversionRate}% conversion`
-                          : 'No winning endgames yet'}
-                      </div>
-                    </div>
-                    <div className="kpi-card">
-                      <div className="kpi-label">Endgame Avg Accuracy</div>
-                      <div className="kpi-value">
-                        {report.endgame.avgAccuracy !== null ? `${report.endgame.avgAccuracy}%` : '—'}
-                      </div>
-                    </div>
-                  </div>
-                  {report.endgame.worstProof && (
-                    <div style={{ marginTop: 12 }}>
-                      <div className="section-heading" style={{ marginBottom: 8 }}>
-                        Worst Endgame Slip Proof
-                      </div>
-                      {renderProofCard(report.endgame.worstProof)}
-                    </div>
-                  )}
-                </div>
-              </div>
+              <OpeningsEndgamesTab
+                report={report}
+                showFixSet={showFixSet}
+                findGame={findGame}
+                onToggleFix={toggleProofFix}
+                onOpenGameAtPly={onOpenGameAtPly}
+                onRetryProof={onRetryProof}
+              />
             )}
 
             {/* TAB 4: GAME-BY-GAME WALKTHROUGH */}
             {tab === 'games' && (
-              <div className="career-section">
-                {report.games.map((g, idx) => (
-                  <div key={g.gameId} className="career-panel game-walk-card">
-                    <div className="game-walk-head">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                        <span className={`result-box ${g.outcome}`}>
-                          {g.outcome === 'win' ? '+' : g.outcome === 'loss' ? '−' : '='}
-                        </span>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>
-                            Game {idx + 1}: vs {g.opponent}{' '}
-                            {g.opponentElo ? (
-                              <span className="hint-text">({g.opponentElo})</span>
-                            ) : null}
-                          </div>
-                          <div className="hint-text">
-                            <span className={`remote-side-dot ${g.userSide}`} />
-                            Played {g.userSide === 'w' ? 'White' : 'Black'} · {g.opening}
-                            {g.eco ? ` (${g.eco})` : ''} · {g.date}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="game-walk-metrics">
-                        <span className="eval-pill">{g.accuracy.toFixed(1)}% Acc</span>
-                        {g.blunders > 0 && (
-                          <span className="move-dot" style={{ background: '#b91c1c', color: '#fff' }}>
-                            {g.blunders} ??
-                          </span>
-                        )}
-                        {g.mistakes > 0 && (
-                          <span className="move-dot" style={{ background: '#f87171', color: '#fff' }}>
-                            {g.mistakes} ?
-                          </span>
-                        )}
-                        {g.threwAwayWin && (
-                          <span className="thrown-pill">Winning game slipped</span>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() =>
-                            onOpenGameAtPly(
-                              g.bundle,
-                              g.decidingProof?.ply ?? 1,
-                              g.userSide
-                            )
-                          }
-                        >
-                          Open Full Review
-                        </button>
-                      </div>
-                    </div>
-
-                    {g.decidingProof && (
-                      <div style={{ marginTop: 10 }}>
-                        {renderProofCard(g.decidingProof, true)}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <GamesWalkthroughTab
+                report={report}
+                showFixSet={showFixSet}
+                findGame={findGame}
+                onToggleFix={toggleProofFix}
+                onOpenGameAtPly={onOpenGameAtPly}
+                onRetryProof={onRetryProof}
+              />
             )}
           </>
         )}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { FolderOpen, LogIn, TrendingUp, UserCheck } from 'lucide-react';
-import { parsePgnToGame } from '../lib/importers';
+import { FolderOpen, Loader2, LogIn, TrendingUp, UserCheck } from 'lucide-react';
+import { parsePgnToGame, verifyPublicPlayer } from '../lib/importers';
 import type { ConnectedAccount, LoadedGame } from '../types/chess';
 
 interface EmptyGameStateProps {
@@ -28,24 +28,34 @@ export function EmptyGameState({
   const [username, setUsername] = useState(defaultUsername);
   const [rememberForever, setRememberForever] = useState(true);
   const [pgnInput, setPgnInput] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [pgnError, setPgnError] = useState<string | null>(null);
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = username.trim();
     if (!clean) {
-      setError('Enter your Chess.com or Lichess username.');
+      setLoginError('Enter your Chess.com or Lichess username.');
       return;
     }
-    setError(null);
-    onConnectAccount({
-      platform,
-      username: clean,
-      displayName: clean,
-      connectedAt: Date.now(),
-      rememberForever,
-    });
-    onOpenMyGames();
+    setLoginError(null);
+    setConnecting(true);
+    try {
+      const { displayName } = await verifyPublicPlayer(platform, clean);
+      onConnectAccount({
+        platform,
+        username: clean,
+        displayName,
+        connectedAt: Date.now(),
+        rememberForever,
+      });
+      onOpenMyGames();
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Could not verify username.');
+    } finally {
+      setConnecting(false);
+    }
   };
 
   const handlePgnSubmit = (e: React.FormEvent) => {
@@ -57,21 +67,21 @@ export function EmptyGameState({
     }
     try {
       const parsed = parsePgnToGame(trimmed, 'pgn');
-      setError(null);
+      setPgnError(null);
       onLoadGame(parsed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not parse PGN.');
+      setPgnError(err instanceof Error ? err.message : 'Could not parse PGN.');
     }
   };
 
   return (
     <main className="empty-workspace">
       <div className="empty-split-grid">
-        {/* Left: Chess Artwork & Product Title */}
-        <section className="empty-hero-panel" aria-label="Kairo">
+        {/* Left: Compact Illustration & Product Summary on Slate */}
+        <section className="empty-hero-panel" aria-label="Game review overview">
           <div className="empty-hero-art-wrap">
             <img
-              src="/hero-chess.jpg"
+              src={`${import.meta.env.BASE_URL}hero-chess.jpg`}
               alt="Chess pieces on a board"
               className="empty-hero-art"
             />
@@ -79,9 +89,9 @@ export function EmptyGameState({
 
           <div className="empty-hero-footer">
             <div>
-              <h1 className="empty-hero-title">Kairo</h1>
+              <h1 className="empty-hero-title">Chess game review &amp; tactical coach</h1>
               <p className="empty-hero-copy">
-                Move-by-move game review, Win% graphs, and multi-game habit analysis.
+                Move-by-move Stockfish analysis, Win% graphs, and multi-game habit tracking right in your browser.
               </p>
             </div>
           </div>
@@ -95,10 +105,10 @@ export function EmptyGameState({
                 <UserCheck size={18} />
                 <div>
                   <div className="empty-panel-title">
-                    Signed in as {account.displayName}
+                    Connected as {account.displayName}
                   </div>
                   <div className="hint-text">
-                    {account.platform === 'chesscom' ? 'Chess.com' : 'Lichess'}
+                    {account.platform === 'chesscom' ? 'Chess.com' : 'Lichess'} · Public handle (no password)
                   </div>
                 </div>
               </div>
@@ -124,9 +134,9 @@ export function EmptyGameState({
           ) : (
             <form onSubmit={handleLoginSubmit} className="empty-auth-block">
               <div>
-                <h2 className="empty-panel-title">Sign in with your chess account</h2>
+                <h2 className="empty-panel-title">Connect your public chess handle</h2>
                 <p className="empty-panel-copy">
-                  Connect Chess.com or Lichess to review your moves and track patterns across games.
+                  Pull public games from Chess.com or Lichess with no password or login required.
                 </p>
               </div>
 
@@ -154,9 +164,11 @@ export function EmptyGameState({
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value);
-                  if (error) setError(null);
+                  if (loginError) setLoginError(null);
                 }}
               />
+
+              {loginError && <div className="error-banner">{loginError}</div>}
 
               <label className="empty-remember-row">
                 <input
@@ -164,12 +176,12 @@ export function EmptyGameState({
                   checked={rememberForever}
                   onChange={(e) => setRememberForever(e.target.checked)}
                 />
-                <span>Keep me signed in</span>
+                <span>Remember handle in this browser</span>
               </label>
 
-              <button type="submit" className="btn btn-primary">
-                <LogIn size={15} />
-                Connect &amp; load games
+              <button type="submit" className="btn btn-primary" disabled={connecting}>
+                {connecting ? <Loader2 size={15} className="spin" /> : <LogIn size={15} />}
+                {connecting ? 'Verifying handle…' : 'Connect & load games'}
               </button>
             </form>
           )}
@@ -186,10 +198,10 @@ export function EmptyGameState({
               value={pgnInput}
               onChange={(e) => {
                 setPgnInput(e.target.value);
-                if (error) setError(null);
+                if (pgnError) setPgnError(null);
               }}
             />
-            {error && <div className="error-banner">{error}</div>}
+            {pgnError && <div className="error-banner">{pgnError}</div>}
             <div className="empty-import-actions">
               <button type="submit" className="btn">
                 <FolderOpen size={14} />

@@ -1,4 +1,4 @@
-.chesslens-ext-btn {
+.kairo-ext-btn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -15,11 +15,11 @@
   z-index: 9999;
 }
 
-.chesslens-ext-btn:hover {
+.kairo-ext-btn:hover {
   background: #F2F6FC;
 }
 
-.chesslens-ext-floating {
+.kairo-ext-floating {
   position: fixed;
   right: 18px;
   bottom: 18px;

@@ -27,7 +27,9 @@ export function buildMistakeReelClips(games: CareerGameSummary[], maxClips = 12)
       .filter(
         (m) =>
           m.side === g.userSide &&
-          (m.classification === 'blunder' || m.classification === 'mistake')
+          (m.classification === 'blunder' ||
+            m.classification === 'miss' ||
+            m.classification === 'mistake')
       )
       .sort((a, b) => b.winLoss - a.winLoss)
       .slice(0, 2);

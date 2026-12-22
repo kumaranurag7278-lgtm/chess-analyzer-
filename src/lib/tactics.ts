@@ -13,9 +13,11 @@ import type {
 } from '../types/chess';
 import {
   aggregateAccuracy,
+  CLASSIFICATION_CONFIG,
   classifyMove,
   detectPhase,
   EMPTY_CLASS_COUNTS,
+  scoreToWhiteWinChance,
   winChanceForSide,
 } from './evalMath';
 import { findDeepestOpening } from '../data/openings';
@@ -158,7 +160,7 @@ function getAttackers(chess: Chess, targetSq: Square, attackerColor: Side): Arra
 /**
  * Find pieces belonging to `color` that are currently hanging or attacked by a lower-value piece.
  */
-function findHangingPieces(chess: Chess, color: Side): Array<{ square: Square; type: PieceSymbol; by: PieceSymbol; bySq: Square; undefended: boolean }> {
+export function findHangingPieces(chess: Chess, color: Side): Array<{ square: Square; type: PieceSymbol; by: PieceSymbol; bySq: Square; undefended: boolean }> {
   const results: Array<{ square: Square; type: PieceSymbol; by: PieceSymbol; bySq: Square; undefended: boolean }> = [];
   const enemy = opp(color);
   const board = chess.board();
@@ -193,7 +195,7 @@ function findHangingPieces(chess: Chess, color: Side): Array<{ square: Square; t
 /**
  * Check if the piece sitting on `fromSq` attacks 2+ valuable or undefended enemy pieces (a fork!).
  */
-function detectForkFromSquare(chess: Chess, fromSq: Square, attackerColor: Side): Array<{ square: Square; type: PieceSymbol }> {
+export function detectForkFromSquare(chess: Chess, fromSq: Square, attackerColor: Side): Array<{ square: Square; type: PieceSymbol }> {
   const piece = chess.get(fromSq);
   if (!piece || piece.color !== attackerColor) return [];
   const enemy = opp(attackerColor);
@@ -310,10 +312,86 @@ function simulateMaterialDelta(fenStart: string, uciLine: string[], perspectiveS
   };
 }
 
+const SEE_PIECE_VALUE: Record<PieceSymbol, number> = {
+  p: 1,
+  n: 3,
+  b: 3,
+  r: 5,
+  q: 9,
+  k: 100,
+};
+
+/**
+ * Compute maximum material (in pawn units) `turn` can gain by initiating captures on `sq`
+ * using iterative swap-list Static Exchange Evaluation (SEE).
+ */
+function seeCaptureGain(
+  chess: Chess,
+  sq: Square,
+  turn: Side,
+  useLegalFirstPly = false
+): number {
+  const target = chess.get(sq);
+  if (!target || target.color === turn) return 0;
+
+  const sim = new Chess(chess.fen());
+  const gains: number[] = [];
+  let sideToMove: Side = turn;
+  let victimType: PieceSymbol = target.type;
+
+  const getPlyAttackers = (isFirstPly: boolean): Array<{ square: Square; type: PieceSymbol }> => {
+    if (isFirstPly && useLegalFirstPly) {
+      const seenFrom = new Set<Square>();
+      const legal: Array<{ square: Square; type: PieceSymbol }> = [];
+      for (const mv of sim.moves({ verbose: true })) {
+        if (mv.to === sq && !seenFrom.has(mv.from)) {
+          seenFrom.add(mv.from);
+          legal.push({ square: mv.from, type: mv.piece });
+        }
+      }
+      return legal;
+    }
+    return getAttackers(sim, sq, sideToMove);
+  };
+
+  for (let ply = 0; ply < 16; ply++) {
+    const attackers = getPlyAttackers(ply === 0);
+    if (attackers.length === 0) break;
+
+    attackers.sort((a, b) => SEE_PIECE_VALUE[a.type] - SEE_PIECE_VALUE[b.type]);
+    const chosen = attackers[0];
+
+    // King cannot legally capture on a square defended by the opponent
+    if (chosen.type === 'k' && getAttackers(sim, sq, opp(sideToMove)).length > 0) {
+      break;
+    }
+
+    gains.push(PIECE_VALUE[victimType]);
+    if (chosen.type === 'k') {
+      break;
+    }
+
+    sim.remove(chosen.square);
+    sim.remove(sq);
+    sim.put({ type: chosen.type, color: sideToMove }, sq);
+
+    victimType = chosen.type;
+    sideToMove = opp(sideToMove);
+  }
+
+  let bestAfter = 0;
+  for (let k = gains.length - 1; k >= 0; k--) {
+    bestAfter = Math.max(0, gains[k] - bestAfter);
+  }
+  return bestAfter;
+}
+
 /**
  * Inspect whether a move leaves material sacrificed (used for Brilliant `!!` detection).
+ * Uses Static Exchange Evaluation (SEE): after the best capture sequence, the mover ends up
+ * at least 2 points of material down.
  */
-function detectSacrifice(fenBefore: string, moveUci: string, side: Side): boolean {
+export function detectSacrifice(fenBefore: string, moveUci: string, side: Side): boolean {
   const before = new Chess(fenBefore);
   const from = moveUci.slice(0, 2) as Square;
   const to = moveUci.slice(2, 4) as Square;
@@ -328,24 +406,38 @@ function detectSacrifice(fenBefore: string, moveUci: string, side: Side): boolea
       promotion: (moveUci[4] as PieceSymbol) || undefined,
     });
     if (!m) return false;
-    // Check if the moved piece itself is now hanging or captured by lower value piece
-    const hangingBefore = findHangingPieces(before, side);
-    const hanging = findHangingPieces(after, side);
-    const movedPieceHanging = hanging.some(
-      (h) => h.square === to && (h.undefended || PIECE_VALUE[h.by] < PIECE_VALUE[h.type]) && PIECE_VALUE[h.type] >= 3
-    );
-    if (movedPieceHanging && (!m.captured || PIECE_VALUE[m.captured] < PIECE_VALUE[pieceBefore.type])) {
+
+    const enemy = opp(side);
+    const minDeficit = CLASSIFICATION_CONFIG.brilliant.minSacrificeDeficit;
+
+    // 1. Direct SEE on destination square `to`: initial gain minus opponent's SEE reply
+    const initialGain = m.captured ? PIECE_VALUE[m.captured] : 0;
+    const replyGain = seeCaptureGain(after, to, enemy, true);
+    if (initialGain - replyGain <= -minDeficit) {
       return true;
     }
-    // Also check if another valuable piece (>=3) was NEWLY left undefended (true sacrifice, not pre-existing)
-    const otherSac = hanging.some(
-      (h) =>
-        h.square !== to &&
-        h.undefended &&
-        PIECE_VALUE[h.type] >= 3 &&
-        !hangingBefore.some((hb) => hb.square === h.square && hb.type === h.type)
-    );
-    return otherSac && !m.captured;
+
+    // 2. Non-capture move that newly leaves another valuable piece (>= 3) en prise by >= minDeficit
+    if (!m.captured) {
+      const board = after.board();
+      for (let r = 0; r < 8; r++) {
+        for (let f = 0; f < 8; f++) {
+          const p = board[r][f];
+          if (!p || p.color !== side || PIECE_VALUE[p.type] < 3) continue;
+          const sq = coordsToSq(f, 7 - r)!;
+          if (sq === to) continue;
+          const afterLoss = seeCaptureGain(after, sq, enemy, true);
+          if (afterLoss >= minDeficit) {
+            const beforeLoss = seeCaptureGain(before, sq, enemy, false);
+            if (beforeLoss < minDeficit) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+
+    return false;
   } catch {
     return false;
   }
@@ -447,8 +539,18 @@ export function buildAnalyzedMove(params: {
   evalAfter: PositionAnalysis;
   isBook: boolean;
   openingInfo: { eco: string; name: string } | null;
+  moverRating?: number | null;
+  prevOpponentWinLoss?: number | null;
 }): AnalyzedMove {
-  const { move, evalBefore, evalAfter, isBook, openingInfo } = params;
+  const {
+    move,
+    evalBefore,
+    evalAfter,
+    isBook,
+    openingInfo,
+    moverRating = null,
+    prevOpponentWinLoss = null,
+  } = params;
   const side = move.side;
   const enemy = opp(side);
 
@@ -459,16 +561,35 @@ export function buildAnalyzedMove(params: {
   const bestMoveSan = evalBefore.bestMoveSan;
   const isBest = bestMoveUci !== null && move.uci === bestMoveUci;
 
-  // Win% from mover's perspective
-  const bestWinForMover = winChanceForSide(evalBefore.winChanceWhite, side);
-  const actualWinForMover = winChanceForSide(evalAfter.winChanceWhite, side);
+  // Win% from mover's perspective (rating-adjusted when moverRating is provided)
+  const winBeforeWhite =
+    evalBefore.scoreCpWhite !== null || evalBefore.scoreMateWhite !== null
+      ? scoreToWhiteWinChance(evalBefore.scoreCpWhite, evalBefore.scoreMateWhite, moverRating)
+      : evalBefore.winChanceWhite;
+  const winAfterWhite =
+    evalAfter.scoreCpWhite !== null || evalAfter.scoreMateWhite !== null
+      ? scoreToWhiteWinChance(evalAfter.scoreCpWhite, evalAfter.scoreMateWhite, moverRating)
+      : evalAfter.winChanceWhite;
+
+  const bestWinForMover = winChanceForSide(winBeforeWhite, side);
+  const actualWinForMover = winChanceForSide(winAfterWhite, side);
   const rawWinLoss = Math.max(0, bestWinForMover - actualWinForMover);
   const winLoss = isBest ? 0 : Math.round(rawWinLoss * 10) / 10;
 
   // Gap between #1 and #2 move from mover's perspective
+  const line1WinWhite = line1
+    ? line1.scoreCp !== null || line1.scoreMate !== null
+      ? scoreToWhiteWinChance(line1.scoreCp, line1.scoreMate, moverRating)
+      : line1.winChance
+    : 50;
+  const line2WinWhite = line2
+    ? line2.scoreCp !== null || line2.scoreMate !== null
+      ? scoreToWhiteWinChance(line2.scoreCp, line2.scoreMate, moverRating)
+      : line2.winChance
+    : 50;
   const secondBestGap =
     line1 && line2
-      ? Math.max(0, winChanceForSide(line1.winChance, side) - winChanceForSide(line2.winChance, side))
+      ? Math.max(0, winChanceForSide(line1WinWhite, side) - winChanceForSide(line2WinWhite, side))
       : 0;
 
   // Only legal move check
@@ -489,6 +610,7 @@ export function buildAnalyzedMove(params: {
     isOnlyMove,
     playedUci: move.uci,
     bestUci: bestMoveUci,
+    prevOpponentWinLoss,
   });
 
   const phase = detectPhase(move.fenBefore, move.ply);
@@ -528,7 +650,12 @@ export function buildAnalyzedMove(params: {
         detail: `Leaves the ${PIECE_NAME[top.type]} on ${top.square} offered for tactical compensation.`,
         squares: [top.square],
       });
-    } else if (classification === 'inaccuracy' || classification === 'mistake' || classification === 'blunder') {
+    } else if (
+      classification === 'inaccuracy' ||
+      classification === 'mistake' ||
+      classification === 'miss' ||
+      classification === 'blunder'
+    ) {
       facts.unshift({
         kind: 'hanging',
         label: top.undefended ? 'Hanging piece' : 'Bad trade',
@@ -571,7 +698,13 @@ export function buildAnalyzedMove(params: {
     }
   }
 
-  if (refSim.firstMoveFork.length >= 2 && (classification === 'inaccuracy' || classification === 'mistake' || classification === 'blunder')) {
+  const isErrorClass =
+    classification === 'inaccuracy' ||
+    classification === 'mistake' ||
+    classification === 'miss' ||
+    classification === 'blunder';
+
+  if (refSim.firstMoveFork.length >= 2 && isErrorClass) {
     const tNames = refSim.firstMoveFork.slice(0, 2).map((t) => `${PIECE_NAME[t.type]} on ${t.square}`);
     facts.unshift({
       kind: 'fork',
@@ -579,7 +712,7 @@ export function buildAnalyzedMove(params: {
       detail: `Allows ${refSim.firstMoveSan}, attacking your ${tNames[0]} and ${tNames[1]} at the same time.`,
       squares: refSim.firstMoveTo ? [refSim.firstMoveTo, ...refSim.firstMoveFork.map((t) => t.square)] : undefined,
     });
-  } else if (refSim.delta <= -2 && (classification === 'inaccuracy' || classification === 'mistake' || classification === 'blunder')) {
+  } else if (refSim.delta <= -2 && isErrorClass) {
     const lostPiece = refSim.capturedPieces[0] ? PIECE_NAME[refSim.capturedPieces[0]] : 'material';
     facts.unshift({
       kind: 'material_loss',
@@ -615,7 +748,23 @@ export function buildAnalyzedMove(params: {
       bestFacts.unshift({
         kind: 'material_gain',
         label: `Wins ~${bestSim.delta} points`,
-        detail: `${bestMoveSan} leads to a clear material advantage.`,
+        detail: `${bestMoveSan} wins about ${bestSim.delta} points of material.`,
+      });
+    }
+    const bestMateForMover =
+      evalBefore.scoreMateWhite !== null && evalBefore.scoreMateWhite !== 0
+        ? side === 'w'
+          ? evalBefore.scoreMateWhite
+          : -evalBefore.scoreMateWhite
+        : null;
+    if ((bestMateForMover !== null && bestMateForMover > 0) || bestSim?.endsInMate) {
+      bestFacts.unshift({
+        kind: 'mate',
+        label:
+          bestMateForMover && bestMateForMover > 0
+            ? `Mate in ${bestMateForMover}`
+            : 'Forced checkmate',
+        detail: `${bestMoveSan} starts a forced checkmate${bestLineSan.length > 1 ? ` (${bestLineSan.slice(0, 4).join(' ')})` : ''}.`,
       });
     }
   }
@@ -628,6 +777,7 @@ export function buildAnalyzedMove(params: {
     winAfter: actualWinForMover,
     winLoss,
     bestMoveSan,
+    bestLineSan,
     refutationLineUci,
     refutationLineSan,
     facts,
@@ -644,21 +794,23 @@ export function buildAnalyzedMove(params: {
   const arrows: AnalyzedMove['arrows'] = [];
   const highlights: AnalyzedMove['highlights'] = [];
 
-  if (bestMoveUci && !isBest && classification !== 'book') {
+  if (bestMoveUci && !isBest && (classification !== 'book' || winLoss >= 5)) {
     arrows.push({
       orig: bestMoveUci.slice(0, 2),
       dest: bestMoveUci.slice(2, 4),
       brush: 'green',
     });
   }
-  if (
-    (classification === 'blunder' || classification === 'mistake' || classification === 'inaccuracy') &&
-    refutationLineUci[0]
-  ) {
+  if (isErrorClass && refutationLineUci[0]) {
     arrows.push({
       orig: refutationLineUci[0].slice(0, 2),
       dest: refutationLineUci[0].slice(2, 4),
-      brush: classification === 'blunder' ? 'deepRed' : classification === 'mistake' ? 'lightRed' : 'yellow',
+      brush:
+        classification === 'blunder'
+          ? 'deepRed'
+          : classification === 'mistake' || classification === 'miss'
+          ? 'lightRed'
+          : 'yellow',
     });
   } else if (classification === 'brilliant' || classification === 'great' || classification === 'best') {
     arrows.push({
@@ -674,7 +826,7 @@ export function buildAnalyzedMove(params: {
         highlights.push({
           square: sq,
           brush:
-            classification === 'blunder' || classification === 'mistake'
+            classification === 'blunder' || classification === 'mistake' || classification === 'miss'
               ? 'red'
               : classification === 'brilliant'
               ? 'blue'
@@ -686,6 +838,7 @@ export function buildAnalyzedMove(params: {
 
   const isCritical =
     classification === 'blunder' ||
+    classification === 'miss' ||
     classification === 'mistake' ||
     classification === 'brilliant' ||
     classification === 'great';
@@ -706,7 +859,7 @@ export function buildAnalyzedMove(params: {
     winLoss,
     cpWhiteAfter: evalAfter.scoreCpWhite,
     mateWhiteAfter: evalAfter.scoreMateWhite,
-    whiteWinAfter: evalAfter.winChanceWhite,
+    whiteWinAfter: winAfterWhite,
     bestMoveUci,
     bestMoveSan,
     bestLineSan,
@@ -793,8 +946,8 @@ function describeOpponentReply(
 
     if (sim.isCheck()) {
       return {
-        headlineHint: 'Exposes your king',
-        phrase: `${oppName} can jump in with ${m.san}, putting your king under pressure`,
+        headlineHint: 'Allows check',
+        phrase: `${oppName} can play ${m.san}, putting your king in check`,
       };
     }
 
@@ -805,15 +958,15 @@ function describeOpponentReply(
     if (attackedValuable) {
       return {
         headlineHint: `Leaves your ${PIECE_NAME[attackedValuable.type]} vulnerable`,
-        phrase: `${oppName} gains time with ${m.san}, attacking your ${PIECE_NAME[attackedValuable.type]}`,
+        phrase: `${oppName} can play ${m.san}, attacking your ${PIECE_NAME[attackedValuable.type]}`,
       };
     }
 
     // Center pawn break / strike
     if (m.piece === 'p' && (['d4', 'd5', 'e4', 'e5', 'c4', 'c5'] as string[]).includes(m.to)) {
       return {
-        headlineHint: 'Gives up the center',
-        phrase: `${oppName} strikes back in the center with ${m.san}`,
+        headlineHint: 'Concedes the center',
+        phrase: `${oppName} can play ${m.san} in the center`,
       };
     }
 
@@ -826,12 +979,12 @@ function describeOpponentReply(
 
     if (m.san === 'O-O' || m.san === 'O-O-O') {
       return {
-        phrase: `${oppName} gets their king to safety with ${m.san} and prepares to attack`,
+        phrase: `${oppName} can castle with ${m.san}`,
       };
     }
 
     return {
-      phrase: `${oppName} gets strong counterplay with ${m.san}`,
+      phrase: `${oppName} can reply with ${m.san}`,
     };
   } catch {
     return null;
@@ -845,6 +998,7 @@ function composeCoachingText(params: {
   winAfter: number;
   winLoss: number;
   bestMoveSan: string | null;
+  bestLineSan: string[];
   refutationLineUci: string[];
   refutationLineSan: string[];
   facts: TacticalFact[];
@@ -861,8 +1015,11 @@ function composeCoachingText(params: {
     classification,
     winBefore,
     winAfter,
+    winLoss,
     bestMoveSan,
+    bestLineSan,
     refutationLineUci,
+    refutationLineSan,
     facts,
     bestFacts,
     openingInfo,
@@ -890,6 +1047,8 @@ function composeCoachingText(params: {
       f.kind === 'fork'
   );
   const topBestFact = bestFacts[0];
+  const pvSnippet = bestLineSan.length > 0 ? bestLineSan.slice(0, 4).join(' ') : null;
+  const refSnippet = refutationLineSan.length > 0 ? refutationLineSan.slice(0, 4).join(' ') : null;
   const replyInsight = describeOpponentReply(
     move.fenAfter,
     refutationLineUci[0],
@@ -897,12 +1056,48 @@ function composeCoachingText(params: {
     move.side
   );
 
+  const buildBetterExplanation = (): string | undefined => {
+    if (!bestMoveSan) return undefined;
+    const pvSuffix = pvSnippet && bestLineSan.length > 1 ? ` (${pvSnippet})` : '';
+    if (topBestFact?.kind === 'mate') {
+      return `${bestMoveSan} starts a forced checkmate${pvSuffix}.`;
+    }
+    if (topBestFact?.kind === 'material_gain') {
+      return `${topBestFact.detail}${pvSuffix ? ` Best line: ${pvSnippet}.` : ''}`;
+    }
+    if (topBestFact?.kind === 'capture') {
+      return `${bestMoveSan} ${topBestFact.detail.charAt(0).toLowerCase() + topBestFact.detail.slice(1)}${pvSuffix}`;
+    }
+    if (topBestFact?.kind === 'castle') {
+      return `${bestMoveSan} castles the king${pvSuffix}.`;
+    }
+    if (topBestFact?.kind === 'development') {
+      return `${bestMoveSan} develops a piece${pvSuffix}.`;
+    }
+    if (topBestFact?.kind === 'center') {
+      return `${bestMoveSan} occupies the center${pvSuffix}.`;
+    }
+    if (topBestFact?.kind === 'check') {
+      return `${bestMoveSan} gives check${pvSuffix}.`;
+    }
+    return `${bestMoveSan}${pvSnippet && bestLineSan.length > 1 ? ` continues ${pvSnippet}` : ''} (${winBefore.toFixed(0)}% vs ${winAfter.toFixed(0)}% win chance).`;
+  };
+
   if (classification === 'book') {
+    if (winLoss >= 5) {
+      return {
+        headline: openingInfo ? openingInfo.name : 'Book move',
+        explanation: bestMoveSan
+          ? `Book move, but the engine prefers ${bestMoveSan} (-${winLoss.toFixed(1)}%).`
+          : `Book move, losing ${winLoss.toFixed(1)}% win chance.`,
+        betterExplanation: !isBest ? buildBetterExplanation() : undefined,
+      };
+    }
     return {
       headline: openingInfo ? openingInfo.name : 'Book move',
       explanation: openingInfo
-        ? `A standard opening move in the ${openingInfo.name}. You’re off to a solid start!`
-        : `This follows well-known opening theory and keeps the game balanced.`,
+        ? `Standard opening theory in the ${openingInfo.name}.`
+        : `Standard opening theory move.`,
     };
   }
 
@@ -910,17 +1105,17 @@ function composeCoachingText(params: {
     return {
       headline: isSacrifice ? 'Brilliant sacrifice!' : 'Brilliant move!',
       explanation: topFact
-        ? `What a find! ${topFact.detail} The attack gives you a huge advantage.`
-        : `A brave sacrifice that creates a powerful tactical attack against ${oppName}.`,
+        ? `${topFact.detail}${pvSnippet && bestLineSan.length > 1 ? ` Best line: ${pvSnippet}.` : ''}`
+        : `Sound material sacrifice keeping ${winAfter.toFixed(0)}% win chance${pvSnippet && bestLineSan.length > 1 ? ` (${pvSnippet})` : ''}.`,
     };
   }
 
   if (classification === 'great') {
     return {
-      headline: 'The only winning idea!',
+      headline: 'Only strong move',
       explanation: positionalFact
-        ? `You found the critical move in a tricky position. ${positionalFact.detail}`
-        : `Nice vision! This was the one key move that kept you in control of the game.`,
+        ? `${positionalFact.detail} Only move holding ${winAfter.toFixed(0)}% win chance${pvSnippet && bestLineSan.length > 1 ? ` (${pvSnippet})` : ''}.`
+        : `The only strong move here${pvSnippet && bestLineSan.length > 1 ? ` (${pvSnippet})` : ''}.`,
     };
   }
 
@@ -928,14 +1123,23 @@ function composeCoachingText(params: {
     if (evalAfter.scoreMateWhite !== null && evalAfter.scoreMateWhite === 0) {
       return {
         headline: 'Checkmate!',
-        explanation: `Game over—well played!`,
+        explanation: `Delivers checkmate with ${move.san}.`,
       };
     }
     return {
       headline: topFact ? topFact.label : 'Best move',
       explanation: topFact
-        ? `${topFact.detail}`
-        : `The strongest choice in this position, keeping the game moving in your favor.`,
+        ? topFact.detail
+        : `Engine's top choice${pvSnippet && bestLineSan.length > 1 ? ` (${pvSnippet})` : ''}.`,
+    };
+  }
+
+  if (classification === 'excellent') {
+    return {
+      headline: 'Strong move',
+      explanation: positionalFact
+        ? `${positionalFact.detail} Close to the top engine move${bestMoveSan ? ` (${bestMoveSan})` : ''}.`
+        : `Close to the engine's top choice${bestMoveSan ? ` (${bestMoveSan})` : ''}.`,
     };
   }
 
@@ -943,33 +1147,35 @@ function composeCoachingText(params: {
     return {
       headline: 'Playable move',
       explanation: bestMoveSan
-        ? `This is a reasonable move, though ${bestMoveSan} would have put a bit more pressure on ${oppName}.`
-        : `A solid, playable choice that doesn't hurt your position.`,
+        ? `Playable choice; the engine prefers ${bestMoveSan} (-${winLoss.toFixed(1)}%).`
+        : `Playable choice (-${winLoss.toFixed(1)}% win chance).`,
     };
   }
 
-  // Inaccuracy, Mistake, or Blunder — simple, natural Chess.com-style coaching prose!
+  // Inaccuracy, Mistake, Miss, or Blunder — strictly derived from tactics, eval swing, and PV
   const swingText = describeGameSwing(winBefore, winAfter, oppName);
 
-  // If player developed/castled/checked, acknowledge the intent briefly before explaining the downside
   const intentPrefix =
     positionalFact?.kind === 'development'
       ? `This brings a piece out, `
       : positionalFact?.kind === 'castle'
-      ? `Castling is usually good, `
+      ? `This castles, `
       : positionalFact?.kind === 'center'
-      ? `This puts a piece in the center, `
+      ? `This moves into the center, `
       : '';
 
   let headline: string;
   let explanation: string;
 
-  if (negativeFact?.kind === 'mate') {
+  if (classification === 'miss' && bestMoveSan) {
+    headline = 'Missed opportunity';
+    explanation = `${oppName} gave you an opening, and ${bestMoveSan}${pvSnippet && bestLineSan.length > 1 ? ` (${pvSnippet})` : ''} was the top reply—after ${move.san}, win chance drops from ${winBefore.toFixed(0)}% to ${winAfter.toFixed(0)}%.`;
+  } else if (negativeFact?.kind === 'mate') {
     headline = negativeFact.label;
     explanation = negativeFact.label.toLowerCase().includes('missed')
-      ? `You had a forced checkmate available here! Playing ${bestMoveSan} would have ended the game.`
-      : `${oppName} now has a forced checkmate sequence${
-          refutationLineUci[0] && replyInsight ? ` — ${replyInsight.phrase.charAt(0).toLowerCase() + replyInsight.phrase.slice(1)}` : ''
+      ? `Missed forced checkmate starting with ${bestMoveSan ?? 'the top engine move'}${pvSnippet && bestLineSan.length > 1 ? ` (${pvSnippet})` : ''}.`
+      : `${oppName} has a forced checkmate${
+          refSnippet ? ` (${refSnippet})` : ''
         }.`;
   } else if (negativeFact?.kind === 'fork') {
     headline = 'Walks into a fork';
@@ -991,47 +1197,27 @@ function composeCoachingText(params: {
         ? 'Big turning point'
         : classification === 'mistake'
         ? 'Gives away control'
-        : 'Slightly passive');
+        : 'Small inaccuracy');
+    const pvReply = refSnippet && refutationLineSan.length > 1 ? ` (${refSnippet})` : '';
     explanation = intentPrefix
-      ? `${intentPrefix}but ${replyInsight.phrase}, which ${swingText}.`
-      : `This ${swingText} because ${replyInsight.phrase}.`;
+      ? `${intentPrefix}but ${replyInsight.phrase}${pvReply}, which ${swingText}.`
+      : `This ${swingText}: ${replyInsight.phrase}${pvReply}.`;
   } else {
     headline =
       classification === 'blunder'
         ? 'Big turning point'
         : classification === 'mistake'
-        ? 'Missed a stronger plan'
-        : 'A small slip';
+        ? 'Missed a stronger move'
+        : 'Small inaccuracy';
     explanation = intentPrefix
       ? `${intentPrefix}but it ${swingText}.`
       : `This ${swingText}.`;
   }
 
-  let betterExplanation: string | undefined;
-  if (bestMoveSan) {
-    if (topBestFact?.kind === 'mate') {
-      betterExplanation = `${bestMoveSan} wins by forced checkmate.`;
-    } else if (topBestFact?.kind === 'material_gain') {
-      betterExplanation = `${bestMoveSan} wins material and takes control of the game.`;
-    } else if (topBestFact?.kind === 'capture') {
-      betterExplanation = `${bestMoveSan} ${topBestFact.detail.charAt(0).toLowerCase() + topBestFact.detail.slice(1)}`;
-    } else if (topBestFact?.kind === 'castle') {
-      betterExplanation = `${bestMoveSan} gets your king to safety and brings your rook into play.`;
-    } else if (topBestFact?.kind === 'development') {
-      betterExplanation = `${bestMoveSan} activates a piece safely without giving ${oppName} counterplay.`;
-    } else if (topBestFact?.kind === 'center') {
-      betterExplanation = `${bestMoveSan} stakes a claim in the center and keeps things solid.`;
-    } else if (topBestFact?.kind === 'check') {
-      betterExplanation = `${bestMoveSan} puts ${oppName}'s king on the back foot and keeps the attack going.`;
-    } else {
-      betterExplanation = `${bestMoveSan} keeps your pieces safer and stops ${oppName} from taking over.`;
-    }
-  }
-
   return {
     headline,
     explanation,
-    betterExplanation,
+    betterExplanation: buildBetterExplanation(),
   };
 }
 
@@ -1043,23 +1229,35 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
     const sideMoves = moves.filter((m) => m.side === side);
     const counts = EMPTY_CLASS_COUNTS();
     const allLoss: number[] = [];
+    const allWin: number[] = [];
     const openingLoss: number[] = [];
+    const openingWin: number[] = [];
     const middleLoss: number[] = [];
+    const middleWin: number[] = [];
     const endLoss: number[] = [];
+    const endWin: number[] = [];
 
     for (const m of sideMoves) {
       counts[m.classification]++;
       allLoss.push(m.winLoss);
-      if (m.phase === 'opening') openingLoss.push(m.winLoss);
-      else if (m.phase === 'middlegame') middleLoss.push(m.winLoss);
-      else endLoss.push(m.winLoss);
+      allWin.push(m.winAfter);
+      if (m.phase === 'opening') {
+        openingLoss.push(m.winLoss);
+        openingWin.push(m.winAfter);
+      } else if (m.phase === 'middlegame') {
+        middleLoss.push(m.winLoss);
+        middleWin.push(m.winAfter);
+      } else {
+        endLoss.push(m.winLoss);
+        endWin.push(m.winAfter);
+      }
     }
 
     return {
-      accuracy: aggregateAccuracy(allLoss),
-      openingAccuracy: openingLoss.length > 0 ? aggregateAccuracy(openingLoss) : null,
-      middlegameAccuracy: middleLoss.length > 0 ? aggregateAccuracy(middleLoss) : null,
-      endgameAccuracy: endLoss.length > 0 ? aggregateAccuracy(endLoss) : null,
+      accuracy: aggregateAccuracy(allLoss, allWin),
+      openingAccuracy: openingLoss.length > 0 ? aggregateAccuracy(openingLoss, openingWin) : null,
+      middlegameAccuracy: middleLoss.length > 0 ? aggregateAccuracy(middleLoss, middleWin) : null,
+      endgameAccuracy: endLoss.length > 0 ? aggregateAccuracy(endLoss, endWin) : null,
       counts,
       avgWinLoss:
         allLoss.length > 0 ? Math.round((allLoss.reduce((a, b) => a + b, 0) / allLoss.length) * 10) / 10 : 0,
@@ -1068,7 +1266,10 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
 
   const white = makeStats('w');
   const black = makeStats('b');
-  const deepest = findDeepestOpening(loaded.moves.map((m) => m.san));
+  const deepest = findDeepestOpening(
+    loaded.moves.map((m) => m.san),
+    loaded.fens
+  );
 
   const turningPoints = moves
     .filter((m) => m.isCritical || m.winLoss >= 10)
@@ -1084,12 +1285,14 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
     const forkMissed = sideMoves.filter((m) => m.facts.some((f) => f.kind === 'fork' && m.winLoss >= 8)).length;
     const mateMissed = sideMoves.filter((m) => m.facts.some((f) => f.kind === 'mate' && m.winLoss >= 10));
     const worst = [...sideMoves].sort((a, b) => b.winLoss - a.winLoss)[0];
+    const worstOpening = [...sideMoves.filter((m) => m.phase === 'opening')].sort((a, b) => b.winLoss - a.winLoss)[0];
+    const worstEndgame = [...sideMoves.filter((m) => m.phase === 'endgame')].sort((a, b) => b.winLoss - a.winLoss)[0];
 
     if (hangingCount > 0) {
       const ex = sideMoves.find((m) => m.facts.some((f) => f.kind === 'hanging'));
       tips.push({
         title: `Stop leaving pieces undefended (${hangingCount}x)`,
-        detail: 'Before pressing a move, run a 2-second blunder check: is the piece you moved—or anything it was guarding—left unprotected?',
+        detail: `${hangingCount} move${hangingCount === 1 ? '' : 's'} left a piece undefended or in an unfavorable trade.`,
         priority: 'high',
         examplePly: ex?.ply,
       });
@@ -1099,7 +1302,7 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
       const ex = sideMoves.find((m) => m.facts.some((f) => f.kind === 'fork' && m.winLoss >= 8));
       tips.push({
         title: 'Watch for opponent forks',
-        detail: 'Always scan your opponent’s checks, captures, and knight jumps right after your move before committing.',
+        detail: `${forkMissed} move${forkMissed === 1 ? '' : 's'} walked into a detected tactical fork.`,
         priority: 'high',
         examplePly: ex?.ply,
       });
@@ -1108,29 +1311,31 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
     if (mateMissed.length > 0) {
       tips.push({
         title: 'Spot forcing checkmate patterns',
-        detail: 'When a king is exposed, calculate checks first—you missed or allowed a forced checkmate sequence.',
+        detail: `${mateMissed.length} move${mateMissed.length === 1 ? '' : 's'} missed or allowed a forced checkmate sequence.`,
         priority: 'high',
         examplePly: mateMissed[0].ply,
       });
     }
 
-    if (stats.openingAccuracy !== null && stats.openingAccuracy < 82) {
+    if (stats.openingAccuracy !== null && stats.openingAccuracy < 82 && worstOpening?.bestMoveSan) {
       tips.push({
-        title: 'Tighten your opening fundamentals',
-        detail: `Your opening accuracy was ${stats.openingAccuracy}%. Prioritize center pawns, developing knights/bishops once each, and castling early.`,
+        title: 'Review opening mistakes',
+        detail: `Opening accuracy was ${stats.openingAccuracy}%. On move ${worstOpening.moveNumber}, the engine preferred ${worstOpening.bestMoveSan} over ${worstOpening.san} (-${worstOpening.winLoss.toFixed(1)}%).`,
         priority: 'medium',
+        examplePly: worstOpening.ply,
       });
     }
 
-    if (stats.endgameAccuracy !== null && stats.endgameAccuracy < 78) {
+    if (stats.endgameAccuracy !== null && stats.endgameAccuracy < 78 && worstEndgame?.bestMoveSan) {
       tips.push({
         title: 'Review endgame conversions',
-        detail: `Your endgame accuracy dipped to ${stats.endgameAccuracy}%. Activate your king and push passed pawns systematically.`,
+        detail: `Endgame accuracy dipped to ${stats.endgameAccuracy}%. On move ${worstEndgame.moveNumber}, the engine preferred ${worstEndgame.bestMoveSan} over ${worstEndgame.san} (-${worstEndgame.winLoss.toFixed(1)}%).`,
         priority: 'medium',
+        examplePly: worstEndgame.ply,
       });
     }
 
-    if (tips.length === 0 && worst && worst.winLoss >= 8) {
+    if (tips.length === 0 && worst && worst.winLoss >= 8 && worst.bestMoveSan) {
       tips.push({
         title: `Revisit your biggest turning point (Move ${worst.moveNumber})`,
         detail: `${worst.san} lost ${worst.winLoss.toFixed(0)}% win chance. Use Retry Mistakes to find ${worst.bestMoveSan} yourself.`,
@@ -1142,7 +1347,7 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
     if (tips.length === 0) {
       tips.push({
         title: 'Very clean game!',
-        detail: 'No major tactical habits flagged. Keep pushing accuracy in sharp middlegame positions to climb faster.',
+        detail: 'No major tactical errors or large Win% drops were detected.',
         priority: 'low',
       });
     }

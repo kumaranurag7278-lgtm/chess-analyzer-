@@ -10,10 +10,12 @@ const CLASS_COLORS: Record<MoveClass, string> = {
   brilliant: '#1BACA6',
   great: '#5C8BB0',
   best: '#81B64C',
+  excellent: '#B8BCC4',
   good: '#8EA576',
   book: '#D5A47D',
   inaccuracy: '#F7C631',
   mistake: '#E58F2A',
+  miss: '#E0719C',
   blunder: '#B01C1C',
 };
 
@@ -200,8 +202,12 @@ export function renderSummaryCardCanvas(
     { key: 'brilliant', label: 'Brilliant' },
     { key: 'great', label: 'Great' },
     { key: 'best', label: 'Best' },
+    { key: 'excellent', label: 'Excellent' },
+    { key: 'good', label: 'Good' },
+    { key: 'book', label: 'Book' },
     { key: 'inaccuracy', label: 'Inaccuracy' },
     { key: 'mistake', label: 'Mistake' },
+    { key: 'miss', label: 'Miss' },
     { key: 'blunder', label: 'Blunder' },
   ];
 
@@ -230,12 +236,12 @@ export function renderSummaryCardCanvas(
     ctx.font = '400 14px "Instrument Sans", system-ui, sans-serif';
     ctx.fillText(`Avg Win% loss: ${p.stats.avgWinLoss.toFixed(1)}%`, p.x + 24, 258);
 
-    // 6-class counts grid (2 cols x 3 rows)
+    // 10-class counts grid (2 cols x 5 rows)
     classes.forEach((cls, idx) => {
       const col = idx % 2;
       const row = Math.floor(idx / 2);
       const cx = p.x + 24 + col * 248;
-      const cy = 296 + row * 42;
+      const cy = 286 + row * 30;
 
       ctx.beginPath();
       ctx.arc(cx + 8, cy - 5, 7, 0, Math.PI * 2);

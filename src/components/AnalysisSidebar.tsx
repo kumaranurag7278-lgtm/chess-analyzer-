@@ -20,9 +20,8 @@ interface AnalysisSidebarProps {
   activeMove: AnalyzedMove | null;
   reviewSide?: Side | null;
   isAnalyzing: boolean;
-  progressDone: number;
-  progressTotal: number;
   progressPct: number;
+  analysisStatus?: string;
   analysisError: string | null;
   nextKeyPly: number | null;
   previewLineKind: 'refutation' | 'best' | null;
@@ -77,9 +76,8 @@ export function AnalysisSidebar({
   activeMove,
   reviewSide = null,
   isAnalyzing,
-  progressDone,
-  progressTotal,
   progressPct,
+  analysisStatus,
   analysisError,
   nextKeyPly,
   previewLineKind,
@@ -153,9 +151,9 @@ export function AnalysisSidebar({
         {isAnalyzing && (
           <div className="progress-card" role="status" aria-live="polite">
             <div className="progress-row">
-              <span>Analyzing game…</span>
-              <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
-                {progressDone}/{progressTotal} ({progressPct}%)
+              <span>{analysisStatus || 'Analyzing game…'}</span>
+              <span style={{ color: 'var(--accent)' }}>
+                {progressPct}%
               </span>
             </div>
             <div className="progress-track">
@@ -169,11 +167,13 @@ export function AnalysisSidebar({
         {activeTab === 'coach' && (
           <CoachPanel
             move={activeMove}
+            analyzedMoves={analyzedMoves}
             reviewSide={reviewSide}
             hasAnalysis={analyzedMoves.length > 0}
             isAnalyzing={isAnalyzing}
             showArrows={showArrows}
             onToggleArrows={onToggleArrows}
+            onSelectPly={onSelectPly}
             onStartAnalyze={onStartAnalyze}
             onJumpNextKeyMoment={onJumpNextKey}
             hasNextKeyMoment={nextKeyPly !== null}

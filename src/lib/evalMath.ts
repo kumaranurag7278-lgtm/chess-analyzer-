@@ -1,24 +1,114 @@
 import type { GamePhase, MoveClass, Side } from '../types/chess';
 
+export const CLASSIFICATION_CONFIG = {
+  fixedWinChanceCoeff: 0.00368208,
+  cpClamp: 1500,
+  ratingWinChanceBreakpoints: [
+    { rating: 800, coeff: 0.0022 },
+    { rating: 1200, coeff: 0.0028 },
+    { rating: 1600, coeff: 0.0032 },
+    { rating: 2000, coeff: 0.0035 },
+    { rating: 2300, coeff: 0.00368208 },
+  ] as const,
+  brilliant: {
+    maxWinLoss: 2.5,
+    minWinAfter: 50,
+    minSacrificeDeficit: 2,
+  },
+  great: {
+    maxWinLoss: 1.0,
+    minSecondBestGap: 15,
+    minWinAfter: 35,
+    winningBandMin: 65,
+    losingBandMax: 35,
+  },
+  best: {
+    maxWinLoss: 0.8,
+  },
+  excellent: {
+    maxWinLoss: 2.5,
+  },
+  good: {
+    maxWinLoss: 5.5,
+  },
+  inaccuracy: {
+    maxWinLoss: 10.5,
+  },
+  mistake: {
+    maxWinLoss: 20.0,
+  },
+  miss: {
+    minOpponentPrevWinLoss: 10,
+    minWinBefore: 65,
+    minWinLossExclusive: 5.5,
+    maxWinLoss: 20.0,
+    maxWinAfterExclusive: 60,
+  },
+} as const;
+
+export function parseElo(elo?: string | number | null): number | null {
+  if (elo === undefined || elo === null || elo === '') return null;
+  const n = typeof elo === 'number' ? elo : Number(elo);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function getCoeffForRating(rating?: number | null): number {
+  if (rating === undefined || rating === null || !Number.isFinite(rating)) {
+    return CLASSIFICATION_CONFIG.fixedWinChanceCoeff;
+  }
+  const points = CLASSIFICATION_CONFIG.ratingWinChanceBreakpoints;
+  if (rating <= points[0].rating) return points[0].coeff;
+  const last = points[points.length - 1];
+  if (rating >= last.rating) return last.coeff;
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    if (rating >= p0.rating && rating <= p1.rating) {
+      const t = (rating - p0.rating) / (p1.rating - p0.rating);
+      return p0.coeff + t * (p1.coeff - p0.coeff);
+    }
+  }
+  return CLASSIFICATION_CONFIG.fixedWinChanceCoeff;
+}
+
+/**
+ * Convert Stockfish centipawns (White's perspective) to White's expected Win % (0..100)
+ * using a rating-adjusted logistic curve. Falls back to the fixed Lichess curve when
+ * rating is missing.
+ */
+export function winChanceForRating(cp: number, rating?: number | null): number {
+  const clamped = Math.max(
+    -CLASSIFICATION_CONFIG.cpClamp,
+    Math.min(CLASSIFICATION_CONFIG.cpClamp, cp)
+  );
+  const coeff = getCoeffForRating(rating);
+  return 50 + 50 * (2 / (1 + Math.exp(-coeff * clamped)) - 1);
+}
+
 /**
  * Convert Stockfish centipawns (White's perspective) to White's expected Win % (0..100).
  * Uses the standard logistic formula documented publicly by Lichess.
  */
 export function cpToWinChance(cp: number): number {
-  const clamped = Math.max(-1500, Math.min(1500, cp));
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
+  return winChanceForRating(cp);
 }
 
 /**
  * Convert Stockfish score (cp or mate) from White's perspective into Win % (0..100).
+ * When rating is provided, uses the rating-adjusted logistic curve.
  */
-export function scoreToWhiteWinChance(cp: number | null, mate: number | null): number {
+export function scoreToWhiteWinChance(
+  cp: number | null,
+  mate: number | null,
+  rating?: number | null
+): number {
   if (mate !== null) {
     if (mate === 0) return 50;
     return mate > 0 ? 100 : 0;
   }
   if (cp !== null) {
-    return cpToWinChance(cp);
+    return winChanceForRating(cp, rating);
   }
   return 50;
 }
@@ -61,8 +151,13 @@ export function moveAccuracyFromWinLoss(winLoss: number): number {
 /**
  * Aggregate per-move accuracy scores using Lichess's method:
  * blend of the sliding-window volatility-weighted mean and the harmonic mean.
+ * Volatility weights come from the standard deviation of the player's Win%
+ * sequence (`winChances`) in a sliding window of size clamp(floor(n / 10), 2, 8).
  */
-export function aggregateAccuracy(moveWinLosses: number[]): number {
+export function aggregateAccuracy(
+  moveWinLosses: number[],
+  winChances?: number[]
+): number {
   if (moveWinLosses.length === 0) return 100;
   const scores = moveWinLosses.map(moveAccuracyFromWinLoss);
   const n = scores.length;
@@ -71,8 +166,11 @@ export function aggregateAccuracy(moveWinLosses: number[]): number {
     return Math.round(scores[0] * 10) / 10;
   }
 
-  // Sliding-window volatility weights based on per-move accuracy std dev, clamped to [0.5, 12]
-  const windowSize = Math.min(n, Math.max(2, Math.min(8, Math.round(n / 10))));
+  const volatilitySeries =
+    winChances && winChances.length === n ? winChances : scores;
+
+  // Sliding-window volatility weights from Win% std dev, clamped to [0.5, 12]
+  const windowSize = Math.min(n, Math.max(2, Math.min(8, Math.floor(n / 10))));
   const half = Math.floor(windowSize / 2);
 
   let weightedSum = 0;
@@ -83,12 +181,12 @@ export function aggregateAccuracy(moveWinLosses: number[]): number {
     const end = start + windowSize;
     let sum = 0;
     for (let j = start; j < end; j++) {
-      sum += scores[j];
+      sum += volatilitySeries[j];
     }
     const mean = sum / windowSize;
     let varianceSum = 0;
     for (let j = start; j < end; j++) {
-      const diff = scores[j] - mean;
+      const diff = volatilitySeries[j] - mean;
       varianceSum += diff * diff;
     }
     const stdDev = Math.sqrt(varianceSum / windowSize);
@@ -111,6 +209,14 @@ export function aggregateAccuracy(moveWinLosses: number[]): number {
   return Math.round(Math.max(0, Math.min(100, blended)) * 10) / 10;
 }
 
+export type OutcomeCategory = 'winning' | 'equal' | 'losing';
+
+export function getOutcomeCategory(winChance: number): OutcomeCategory {
+  if (winChance >= CLASSIFICATION_CONFIG.great.winningBandMin) return 'winning';
+  if (winChance <= CLASSIFICATION_CONFIG.great.losingBandMax) return 'losing';
+  return 'equal';
+}
+
 /**
  * Classify a move using Win% lost, MultiPV #2 gap, book status, and sacrifice flag.
  */
@@ -125,6 +231,7 @@ export function classifyMove(params: {
   isOnlyMove: boolean;
   playedUci: string;
   bestUci: string | null;
+  prevOpponentWinLoss?: number | null;
 }): MoveClass {
   const {
     winLoss,
@@ -135,36 +242,49 @@ export function classifyMove(params: {
     isSacrifice,
     secondBestGap,
     isOnlyMove,
+    prevOpponentWinLoss = 0,
   } = params;
 
   if (isBook) return 'book';
 
-  // Brilliant: sacrifices material meaningfully, keeps strong position, and wasn't already completely losing
+  // Brilliant: real piece sacrifice that is best or loses <= 2.5 Win% and maintains >= 50% win chance
   if (
     isSacrifice &&
-    winLoss <= 2.5 &&
-    winAfter >= 45 &&
-    winBefore <= 92 &&
-    (secondBestGap >= 3 || isBest)
+    (isBest || winLoss <= CLASSIFICATION_CONFIG.brilliant.maxWinLoss) &&
+    winAfter >= CLASSIFICATION_CONFIG.brilliant.minWinAfter
   ) {
     return 'brilliant';
   }
 
-  // Great: found the single standout move when #2 was significantly worse
+  // Great: only good move — large gap to #2 and second-best move drops into a worse outcome category
+  const secondBestWin = winBefore - secondBestGap;
   if (
-    (isBest || winLoss <= 1.0) &&
+    (isBest || winLoss <= CLASSIFICATION_CONFIG.great.maxWinLoss) &&
     !isOnlyMove &&
-    secondBestGap >= 11 &&
-    winAfter >= 35 &&
-    winBefore <= 92
+    secondBestGap >= CLASSIFICATION_CONFIG.great.minSecondBestGap &&
+    winAfter >= CLASSIFICATION_CONFIG.great.minWinAfter &&
+    getOutcomeCategory(winBefore) !== getOutcomeCategory(secondBestWin)
   ) {
     return 'great';
   }
 
-  if (isBest || winLoss <= 0.8) return 'best';
-  if (winLoss <= 5.5) return 'good';
-  if (winLoss <= 10.5) return 'inaccuracy';
-  if (winLoss <= 20.0) return 'mistake';
+  if (isBest || winLoss <= CLASSIFICATION_CONFIG.best.maxWinLoss) return 'best';
+  if (winLoss <= CLASSIFICATION_CONFIG.excellent.maxWinLoss) return 'excellent';
+  if (winLoss <= CLASSIFICATION_CONFIG.good.maxWinLoss) return 'good';
+
+  // Miss: opponent just lost >= 10 Win%, mover had >= 65% win chance, lost > 5.5 and <= 20, and ended < 60%
+  if (
+    (prevOpponentWinLoss ?? 0) >= CLASSIFICATION_CONFIG.miss.minOpponentPrevWinLoss &&
+    winBefore >= CLASSIFICATION_CONFIG.miss.minWinBefore &&
+    winLoss > CLASSIFICATION_CONFIG.miss.minWinLossExclusive &&
+    winLoss <= CLASSIFICATION_CONFIG.miss.maxWinLoss &&
+    winAfter < CLASSIFICATION_CONFIG.miss.maxWinAfterExclusive
+  ) {
+    return 'miss';
+  }
+
+  if (winLoss <= CLASSIFICATION_CONFIG.inaccuracy.maxWinLoss) return 'inaccuracy';
+  if (winLoss <= CLASSIFICATION_CONFIG.mistake.maxWinLoss) return 'mistake';
   return 'blunder';
 }
 
@@ -195,6 +315,19 @@ export function detectPhase(fen: string, ply: number): GamePhase {
   return 'middlegame';
 }
 
+export const ORDERED_MOVE_CLASSES: readonly MoveClass[] = [
+  'brilliant',
+  'great',
+  'best',
+  'excellent',
+  'good',
+  'book',
+  'inaccuracy',
+  'mistake',
+  'miss',
+  'blunder',
+];
+
 export const CLASS_META: Record<
   MoveClass,
   {
@@ -209,8 +342,8 @@ export const CLASS_META: Record<
   brilliant: {
     label: 'Brilliant',
     symbol: '!!',
-    color: '#26c2e0',
-    bg: 'rgba(38, 194, 224, 0.24)',
+    color: '#1baca6',
+    bg: 'rgba(27, 172, 166, 0.24)',
     shortLabel: '!!',
     legend: 'A great sacrifice that keeps or improves your advantage.',
   },
@@ -229,6 +362,14 @@ export const CLASS_META: Record<
     bg: 'rgba(129, 182, 76, 0.24)',
     shortLabel: '★',
     legend: 'The engine’s top-ranked move in this position.',
+  },
+  excellent: {
+    label: 'Excellent',
+    symbol: '✓',
+    color: '#B8BCC4',
+    bg: 'rgba(184, 188, 196, 0.24)',
+    shortLabel: '✓',
+    legend: 'Almost as strong as the best move.',
   },
   good: {
     label: 'Good',
@@ -262,6 +403,14 @@ export const CLASS_META: Record<
     shortLabel: '?',
     legend: 'Drops meaningful winning chances.',
   },
+  miss: {
+    label: 'Miss',
+    symbol: 'X',
+    color: '#E0719C',
+    bg: 'rgba(224, 113, 156, 0.26)',
+    shortLabel: 'X',
+    legend: "Missed the chance to punish your opponent's mistake.",
+  },
   blunder: {
     label: 'Blunder',
     symbol: '??',
@@ -276,9 +425,20 @@ export const EMPTY_CLASS_COUNTS = (): Record<MoveClass, number> => ({
   brilliant: 0,
   great: 0,
   best: 0,
+  excellent: 0,
   good: 0,
   book: 0,
   inaccuracy: 0,
   mistake: 0,
+  miss: 0,
   blunder: 0,
 });
+
+/**
+ * WCAG AA-compliant text foreground color for move classifications on dark panel surfaces.
+ */
+export function classTextColor(cls: MoveClass): string {
+  if (cls === 'blunder') return '#F87171';
+  if (cls === 'great') return '#7BAAD0';
+  return CLASS_META[cls].color;
+}

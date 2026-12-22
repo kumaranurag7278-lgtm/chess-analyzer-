@@ -65,16 +65,16 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
 
       <div className="modal-body scroller">
         <div className="field">
-          <label htmlFor="depth-select">Stockfish Analysis Depth</label>
+          <label htmlFor="depth-select">Analysis depth</label>
           <select
             id="depth-select"
             className="select"
             value={settings.depth}
             onChange={(e) => update('depth', Number(e.target.value) as AppSettings['depth'])}
           >
-            <option value={10}>Fast (Depth 10 — ~20–30s per game)</option>
-            <option value={13}>Balanced (Depth 13 — recommended)</option>
-            <option value={16}>Deep (Depth 16 — strongest, slower)</option>
+            <option value={12}>Fast (12)</option>
+            <option value={16}>Standard (16, default)</option>
+            <option value={20}>Deep (20)</option>
           </select>
         </div>
 
@@ -86,9 +86,9 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
             value={settings.boardTheme}
             onChange={(e) => update('boardTheme', e.target.value as BoardTheme)}
           >
-            <option value="green">Classic Green (Chess.com)</option>
+            <option value="slate">Slate (Default)</option>
+            <option value="green">Classic Green</option>
             <option value="wood">Warm Wood</option>
-            <option value="slate">Slate (Modern Minimal)</option>
           </select>
         </div>
 
@@ -117,12 +117,31 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
             />
             Play move &amp; capture sounds
           </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.88rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={settings.ratingAdjusted}
+              onChange={(e) => update('ratingAdjusted', e.target.checked)}
+            />
+            Rating-adjusted analysis
+          </label>
         </div>
 
         <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '4px 0' }} />
 
         <div className="field">
-          <label htmlFor="gemini-key">Optional AI Coach — Gemini API Key</label>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <label htmlFor="gemini-key">Optional AI Coach — Gemini API Key</label>
+            {settings.geminiApiKey && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => update('geminiApiKey', '')}
+              >
+                Clear key
+              </button>
+            )}
+          </div>
           <input
             id="gemini-key"
             type="password"
@@ -133,7 +152,8 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
           />
           <span className="hint-text">
             100% optional. Kairo already explains every move free offline using Stockfish + our
-            tactical detector. Adding a free Gemini key unlocks conversational coaching upgrades.
+            tactical detector. Keys stay in your browser&apos;s localStorage—avoid saving on shared
+            or public computers.
           </span>
         </div>
 

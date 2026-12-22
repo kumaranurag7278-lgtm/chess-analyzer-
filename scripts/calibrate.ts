@@ -466,8 +466,11 @@ async function main(): Promise<void> {
       }
 
       const ourLosses: Record<Side, number[]> = { w: [], b: [] };
+      const ourWins: Record<Side, number[]> = { w: [], b: [] };
       const lichessLosses: Record<Side, number[]> = { w: [], b: [] };
+      const lichessWins: Record<Side, number[]> = { w: [], b: [] };
 
+      let prevOurWinLoss: number | null = null;
       for (let i = 0; i < game.moves.length; i++) {
         const m = game.moves[i];
         const side = m.side;
@@ -490,9 +493,12 @@ async function main(): Promise<void> {
           isOnlyMove: new Chess(m.fenBefore).moves().length === 1,
           playedUci: m.uci,
           bestUci: evalBefore.bestMoveUci,
+          prevOpponentWinLoss: prevOurWinLoss,
         });
+        prevOurWinLoss = ourWinLoss;
 
         ourLosses[side].push(ourWinLoss);
+        ourWins[side].push(ourWinAfter);
 
         // Compare against Lichess [%eval] when available for both before & after
         const lichessBefore = i === 0 ? { winWhite: scoreToWhiteWinChance(0, null) } : game.moves[i - 1].lichessEval;
@@ -502,6 +508,7 @@ async function main(): Promise<void> {
           const lWinAfter = winChanceForSide(lichessAfter.winWhite, side);
           const lWinLoss = Math.max(0, lWinBefore - lWinAfter);
           lichessLosses[side].push(lWinLoss);
+          lichessWins[side].push(lWinAfter);
 
           const refCls = lichessRefClass(m.lichessNag, lWinLoss);
           const ourRefCls = toRefClass(ourClass);
@@ -510,10 +517,10 @@ async function main(): Promise<void> {
         }
       }
 
-      const wOur = aggregateAccuracy(ourLosses.w);
-      const bOur = aggregateAccuracy(ourLosses.b);
-      const wLic = aggregateAccuracy(lichessLosses.w);
-      const bLic = aggregateAccuracy(lichessLosses.b);
+      const wOur = aggregateAccuracy(ourLosses.w, ourWins.w);
+      const bOur = aggregateAccuracy(ourLosses.b, ourWins.b);
+      const wLic = aggregateAccuracy(lichessLosses.w, lichessWins.w);
+      const bLic = aggregateAccuracy(lichessLosses.b, lichessWins.b);
 
       if (lichessLosses.w.length > 0) whiteAccDiffs.push(Math.abs(wOur - wLic));
       if (lichessLosses.b.length > 0) blackAccDiffs.push(Math.abs(bOur - bLic));

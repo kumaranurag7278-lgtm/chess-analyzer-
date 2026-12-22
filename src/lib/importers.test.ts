@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { parsePgnToGame } from './importers';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ApiRateLimitError,
+  fetchChessComGames,
+  parsePgnToGame,
+  verifyPublicPlayer,
+} from './importers';
 
 describe('parsePgnToGame', () => {
   it('parses a valid PGN into LoadedGame with metadata and full FEN history', () => {
@@ -105,6 +110,23 @@ describe('parsePgnToGame', () => {
     });
   });
 
+  it('defaults missing or "?" player headers to White and Black', () => {
+    const pgn = `[Event "Casual"]
+[White "?"]
+[Black ""]
+[Result "*"]
+
+1. e4 e5 *`;
+
+    const game = parsePgnToGame(pgn);
+    expect(game.meta.white).toBe('White');
+    expect(game.meta.black).toBe('Black');
+
+    const bareGame = parsePgnToGame('1. d4 d5 *');
+    expect(bareGame.meta.white).toBe('White');
+    expect(bareGame.meta.black).toBe('Black');
+  });
+
   it('throws on empty or whitespace-only input', () => {
     expect(() => parsePgnToGame('')).toThrow();
     expect(() => parsePgnToGame('   \n\t  ')).toThrow();
@@ -113,5 +135,60 @@ describe('parsePgnToGame', () => {
   it('throws on garbage input', () => {
     expect(() => parsePgnToGame('not a valid pgn at all 12345 xyz')).toThrow();
     expect(() => parsePgnToGame('[Event "Empty Only"]\n\n*')).toThrow();
+  });
+});
+
+describe('public API importers & handle verification', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('retries Chess.com 429 and throws ApiRateLimitError instead of silently returning empty', async () => {
+    const rateLimitedFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith('/games/archives')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({ archives: ['https://api.chess.com/pub/player/alex/games/2026/12'] }),
+        };
+      }
+      return {
+        ok: false,
+        status: 429,
+        headers: new Headers(),
+      };
+    });
+    vi.stubGlobal('fetch', rateLimitedFetch);
+
+    await expect(fetchChessComGames('alex', 10, 0)).rejects.toThrow(ApiRateLimitError);
+    // 1 archives call + 3 attempts (initial + 2 retries) on archive URL
+    expect(rateLimitedFetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('verifies public Chess.com and Lichess handles and rejects 404', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/player/magnuscarlsen')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({ username: 'MagnusCarlsen' }),
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        headers: new Headers(),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(verifyPublicPlayer('chesscom', 'magnuscarlsen')).resolves.toEqual({
+      displayName: 'MagnusCarlsen',
+    });
+    await expect(verifyPublicPlayer('lichess', 'no_such_user_xyz')).rejects.toThrow(
+      /Lichess user "no_such_user_xyz" not found/
+    );
   });
 });

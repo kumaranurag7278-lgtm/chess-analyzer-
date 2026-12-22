@@ -1,6 +1,6 @@
 import { ArrowRight, Download, Image as ImageIcon, MessageSquare, RotateCcw, TrendingUp } from 'lucide-react';
-import type { AnalyzedMove, GameMeta, GameReport, LoadedGame, MoveClass, Side } from '../types/chess';
-import { CLASS_META } from '../lib/evalMath';
+import type { AnalyzedMove, GameMeta, GameReport, LoadedGame, Side } from '../types/chess';
+import { CLASS_META, classTextColor, ORDERED_MOVE_CLASSES } from '../lib/evalMath';
 import { downloadAnnotatedPgn, downloadSummaryCardPng } from '../lib/exportGame';
 import { MoveBadge } from './MoveBadge';
 
@@ -17,16 +17,7 @@ interface ReportPanelProps {
   onGenerateAiSummary: () => void;
 }
 
-const ORDERED_CLASSES: MoveClass[] = [
-  'brilliant',
-  'great',
-  'best',
-  'good',
-  'book',
-  'inaccuracy',
-  'mistake',
-  'blunder',
-];
+const ORDERED_CLASSES = ORDERED_MOVE_CLASSES;
 
 export function ReportPanel({
   game,
@@ -189,18 +180,19 @@ export function ReportPanel({
             <tbody>
               {ORDERED_CLASSES.map((cls) => {
                 const m = CLASS_META[cls];
+                const fgColor = classTextColor(cls);
                 const count = player.counts[cls];
                 return (
                   <tr key={cls}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <MoveBadge classification={cls} size="sm" />
-                        <span style={{ fontWeight: 600, color: count > 0 ? m.color : 'var(--text-secondary)' }}>
+                        <span style={{ fontWeight: 600, color: count > 0 ? fgColor : 'var(--text-secondary)' }}>
                           {m.label}
                         </span>
                       </div>
                     </td>
-                    <td className="num" style={{ color: count > 0 ? m.color : 'var(--text-muted)' }}>
+                    <td className="num" style={{ color: count > 0 ? fgColor : 'var(--text-muted)' }}>
                       {count}
                     </td>
                   </tr>
@@ -289,11 +281,11 @@ export function ReportPanel({
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span
                     className="move-dot"
-                    style={{ backgroundColor: cm.bg, color: cm.color, fontFamily: 'var(--font-mono)' }}
+                    style={{ backgroundColor: cm.bg, color: classTextColor(m.classification) }}
                   >
                     {cm.shortLabel}
                   </span>
-                  <strong>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>
                     {m.moveNumber}
                     {m.side === 'w' ? '.' : '...'} {m.san}
                   </strong>

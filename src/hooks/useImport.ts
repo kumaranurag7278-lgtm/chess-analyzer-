@@ -8,7 +8,7 @@ import type {
   RemoteGameSummary,
   Side,
 } from '../types/chess';
-import { SAMPLE_GAMES } from '../data/sampleGames';
+import { DEMO_GAMES_COUNT, loadDemoCareerReview } from '../data/demoReview';
 import { fetchChessComGames, fetchLichessGames, parsePgnToGame } from '../lib/importers';
 import { StockfishAnalyzer } from '../lib/stockfishEngine';
 import { analyzeGameForCareer, buildCareerReport } from '../lib/careerAnalyzer';
@@ -114,6 +114,7 @@ export function useImport({
             loaded,
             userSide,
             mode,
+            ratingAdjusted: settings.ratingAdjusted,
             onStatus: (label, frac) => {
               setCareerStatus(label);
               setCareerGameFraction(frac);
@@ -139,7 +140,7 @@ export function useImport({
         setCareerStatus('');
       }
     },
-    [onScanComplete, showToast]
+    [onScanComplete, settings.ratingAdjusted, showToast]
   );
 
   const startCareerScan = useCallback(
@@ -185,32 +186,25 @@ export function useImport({
     [rememberPlayer, runCareerScan]
   );
 
-  const trySamplePack = useCallback(
-    async (mode: CareerScanMode) => {
-      const remotes: RemoteGameSummary[] = SAMPLE_GAMES.map((s, idx) => {
-        const parsed = parsePgnToGame(s.pgn, 'sample');
-        return {
-          id: `sample-${s.id}`,
-          source: 'lichess',
-          white: idx === 2 ? parsed.meta.white : 'You',
-          black: idx === 2 ? 'You' : parsed.meta.black,
-          whiteElo: parsed.meta.whiteElo,
-          blackElo: parsed.meta.blackElo,
-          result: parsed.meta.result,
-          date: parsed.meta.date ?? 'Sample',
-          timeControl: 'rapid',
-          pgn: s.pgn,
-        };
-      });
-      await runCareerScan(remotes, 'You', 'lichess', mode);
-    },
-    [runCareerScan]
-  );
-
   const stopCareerScan = useCallback(() => {
     careerEngineRef.current?.cancel();
     setCareerScanning(false);
     showToast('Scan stopped — showing completed games.');
+  }, [showToast]);
+
+  const loadDemoReview = useCallback(async () => {
+    careerEngineRef.current?.cancel();
+    setCareerScanning(false);
+    setCareerError(null);
+    setCareerAiError(null);
+    setCareerStatus('');
+    try {
+      const demoReport = await loadDemoCareerReview();
+      setCareerReport(demoReport);
+      showToast(`Loaded ${DEMO_GAMES_COUNT}-game precomputed demo review.`);
+    } catch (err) {
+      setCareerError(err instanceof Error ? err.message : 'Failed to load demo review.');
+    }
   }, [showToast]);
 
   const generateCareerAiSummary = useCallback(async () => {
@@ -246,7 +240,7 @@ export function useImport({
     careerAiLoading,
     careerAiError,
     startCareerScan,
-    trySamplePack,
+    loadDemoReview,
     stopCareerScan,
     generateCareerAiSummary,
   };

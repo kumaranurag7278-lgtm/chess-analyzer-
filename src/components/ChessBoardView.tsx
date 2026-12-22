@@ -292,7 +292,7 @@ export function ChessBoardView({
           </div>
           {topPlayer.acc !== undefined && (
             <span className="player-acc" title="Overall accuracy">
-              {topPlayer.acc.toFixed(1)}%
+              Accuracy {topPlayer.acc.toFixed(1)}%
             </span>
           )}
         </div>
@@ -358,7 +358,7 @@ export function ChessBoardView({
           </div>
           {bottomPlayer.acc !== undefined && (
             <span className="player-acc" title="Overall accuracy">
-              {bottomPlayer.acc.toFixed(1)}%
+              Accuracy {bottomPlayer.acc.toFixed(1)}%
             </span>
           )}
         </div>

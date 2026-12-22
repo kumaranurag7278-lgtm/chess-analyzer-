@@ -13,16 +13,18 @@ import {
 } from 'lucide-react';
 import type { AnalyzedMove, Side } from '../types/chess';
 import type { VariationMove } from '../hooks/useGameAnalysis';
-import { CLASS_META, formatEval } from '../lib/evalMath';
+import { CLASS_META, classTextColor, formatEval } from '../lib/evalMath';
 import { MoveBadge } from './MoveBadge';
 
 interface CoachPanelProps {
   move: AnalyzedMove | null;
+  analyzedMoves?: AnalyzedMove[];
   reviewSide?: Side | null;
   hasAnalysis: boolean;
   isAnalyzing: boolean;
   showArrows: boolean;
   onToggleArrows: () => void;
+  onSelectPly?: (ply: number) => void;
   onStartAnalyze: () => void;
   onJumpNextKeyMoment: () => void;
   hasNextKeyMoment: boolean;
@@ -68,20 +70,24 @@ const VERDICT_PHRASE: Record<AnalyzedMove['classification'], string> = {
   brilliant: 'is brilliant',
   great: 'is a great move',
   best: 'is the best move',
+  excellent: 'is an excellent move',
   good: 'is a good move',
   book: 'is a book move',
   inaccuracy: 'is an inaccuracy',
   mistake: 'is a mistake',
+  miss: 'is a miss',
   blunder: 'is a blunder',
 };
 
 export function CoachPanel({
   move,
+  analyzedMoves = [],
   reviewSide = null,
   hasAnalysis,
   isAnalyzing,
   showArrows,
   onToggleArrows,
+  onSelectPly,
   onStartAnalyze,
   onJumpNextKeyMoment,
   hasNextKeyMoment,
@@ -119,6 +125,45 @@ export function CoachPanel({
   aiError,
   onAskAiForMove,
 }: CoachPanelProps) {
+  const keyMoments = analyzedMoves
+    .filter((m) => (!reviewSide || m.side === reviewSide) && m.winLoss > 0)
+    .sort((a, b) => b.winLoss - a.winLoss)
+    .slice(0, 5);
+
+  const keyMomentsList =
+    keyMoments.length > 0 && onSelectPly ? (
+      <div className="key-moments-section">
+        <div className="section-heading">Key moments</div>
+        <div className="key-moments-list">
+          {keyMoments.map((km) => {
+            const kmMeta = CLASS_META[km.classification];
+            const isCurrent = move?.ply === km.ply;
+            return (
+              <button
+                key={km.ply}
+                type="button"
+                className={`key-moment-row ${isCurrent ? 'active' : ''}`}
+                onClick={() => onSelectPly(km.ply)}
+              >
+                <span className="key-moment-left">
+                  <MoveBadge classification={km.classification} size={16} />
+                  <span className="key-moment-san">
+                    {km.moveNumber}
+                    {km.side === 'w' ? '. ' : '... '}
+                    {km.san}
+                  </span>
+                  <span className="key-moment-label">{km.headline || kmMeta.label}</span>
+                </span>
+                <span className="key-moment-swing" style={{ color: classTextColor(km.classification) }}>
+                  -{km.winLoss.toFixed(1)}%
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
   const activeVariation =
     variationIndex >= 0 && variationIndex < variationMoves.length
       ? variationMoves[variationIndex]
@@ -380,24 +425,27 @@ export function CoachPanel({
 
   if (!move) {
     return (
-      <div className="empty-coach">
-        <Target size={32} color="#81b64c" />
-        <h3>Starting Position</h3>
-        <p style={{ maxWidth: 290, fontSize: '0.85rem', margin: 0 }}>
-          Use arrow keys or click the eval graph to inspect each move with Coach feedback.
-        </p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-          {hasNextKeyMoment && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={onJumpNextKeyMoment}>
-              First Key Moment
-              <ArrowRight size={14} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="empty-coach">
+          <Target size={32} color="#81b64c" />
+          <h3>Starting Position</h3>
+          <p style={{ maxWidth: 290, fontSize: '0.85rem', margin: 0 }}>
+            Use arrow keys or click the eval graph to inspect each move with Coach feedback.
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {hasNextKeyMoment && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={onJumpNextKeyMoment}>
+                First Key Moment
+                <ArrowRight size={14} />
+              </button>
+            )}
+            <button type="button" className="btn btn-sm" onClick={onStartRetry}>
+              <RotateCcw size={14} />
+              Retry Mistakes
             </button>
-          )}
-          <button type="button" className="btn btn-sm" onClick={onStartRetry}>
-            <RotateCcw size={14} />
-            Retry Mistakes
-          </button>
+          </div>
         </div>
+        {keyMomentsList}
       </div>
     );
   }
@@ -442,6 +490,8 @@ export function CoachPanel({
             Retry Mistakes
           </button>
         </div>
+
+        {keyMomentsList}
       </div>
     );
   }
@@ -450,6 +500,7 @@ export function CoachPanel({
   const sideName = move.side === 'w' ? 'White' : 'Black';
   const showRefutationLine =
     (move.classification === 'blunder' ||
+      move.classification === 'miss' ||
       move.classification === 'mistake' ||
       move.classification === 'inaccuracy') &&
     move.refutationLineSan.length > 0;
@@ -464,7 +515,7 @@ export function CoachPanel({
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '7px 11px',
-            borderRadius: 6,
+            borderRadius: 'var(--radius-sm)',
             background: 'rgba(247, 198, 49, 0.16)',
             border: '1px solid rgba(247, 198, 49, 0.4)',
             fontSize: '0.78rem',
@@ -492,7 +543,7 @@ export function CoachPanel({
           <div className="coach-verdict-row">
             <h2
               className="coach-verdict-large"
-              style={{ color: meta.color }}
+              style={{ color: classTextColor(move.classification) }}
             >
               <span style={{ fontFamily: 'var(--font-mono)' }}>{move.san}</span>{' '}
               <span>{VERDICT_PHRASE[move.classification]}</span>
@@ -655,6 +706,8 @@ export function CoachPanel({
           </button>
         )}
       </div>
+
+      {keyMomentsList}
     </div>
   );
 }

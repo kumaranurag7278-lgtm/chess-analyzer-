@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AppSettings, ConnectedAccount } from '../types/chess';
 
-const SETTINGS_KEY = 'chesslens.settings.v2';
-const LAST_USER_KEY = 'chesslens.lastPlayer.v1';
-const ACCOUNT_KEY = 'chesslens.account.v1';
+const SETTINGS_KEY = 'kairo.settings.v2';
+const LAST_USER_KEY = 'kairo.lastPlayer.v1';
+const ACCOUNT_KEY = 'kairo.account.v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
-  depth: 13,
-  boardTheme: 'green',
+  depth: 16,
+  boardTheme: 'slate',
   showArrows: true,
   showEvalBar: true,
   soundEnabled: true,
+  ratingAdjusted: true,
   geminiApiKey: '',
   geminiModel: 'gemini-2.5-flash',
 };
@@ -19,7 +20,12 @@ function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const validDepth =
+      parsed.depth === 12 || parsed.depth === 16 || parsed.depth === 20
+        ? parsed.depth
+        : DEFAULT_SETTINGS.depth;
+    return { ...DEFAULT_SETTINGS, ...parsed, depth: validDepth };
   } catch {
     return DEFAULT_SETTINGS;
   }

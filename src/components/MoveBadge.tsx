@@ -20,10 +20,12 @@ const CLASS_FILL: Record<MoveClass, string> = {
   brilliant: '#1BACA6',
   great: '#5C8BB0',
   best: '#81B64C',
+  excellent: '#B8BCC4',
   good: '#8EA576',
   book: '#D5A47D',
   inaccuracy: '#F7C631',
   mistake: '#E58F2A',
+  miss: '#E0719C',
   blunder: '#B01C1C',
 };
 
@@ -37,7 +39,10 @@ export function MoveBadge({
   const fill = CLASS_FILL[classification];
   const px = typeof size === 'number' ? size : SIZE_MAP[size];
   const label = title ?? meta.label;
-  const fg = classification === 'inaccuracy' ? '#1a1c20' : '#ffffff';
+  const fg =
+    classification === 'inaccuracy' || classification === 'excellent'
+      ? '#1a1c20'
+      : '#ffffff';
 
   const renderIcon = () => {
     switch (classification) {
@@ -75,6 +80,17 @@ export function MoveBadge({
           <path
             d="M16 6.2l2.9 6.1 6.7.9-4.9 4.7 1.2 6.6L16 21.3l-5.9 3.2 1.2-6.6-4.9-4.7 6.7-.9L16 6.2z"
             fill="#ffffff"
+          />
+        );
+      case 'excellent':
+        return (
+          <path
+            d="M9.5 16.5l4.4 4.4 8.8-9.2"
+            fill="none"
+            stroke={fg}
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         );
       case 'good':
@@ -127,6 +143,16 @@ export function MoveBadge({
           >
             ?
           </text>
+        );
+      case 'miss':
+        return (
+          <path
+            d="M10.5 10.5l11 11M21.5 10.5l-11 11"
+            fill="none"
+            stroke={fg}
+            strokeWidth="3.1"
+            strokeLinecap="round"
+          />
         );
       case 'blunder':
         return (

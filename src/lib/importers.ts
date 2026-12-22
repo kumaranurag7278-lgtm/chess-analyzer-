@@ -56,9 +56,17 @@ export function parsePgnToGame(
     });
   }
 
+  const cleanPlayerName = (val: string | null | undefined, fallback: 'White' | 'Black'): string => {
+    const trimmed = val?.trim();
+    if (!trimmed || trimmed === '?' || trimmed.toLowerCase() === 'unknown') {
+      return fallback;
+    }
+    return trimmed;
+  };
+
   const meta: GameMeta = {
-    white: extraMeta?.white || headers.White || 'White',
-    black: extraMeta?.black || headers.Black || 'Black',
+    white: cleanPlayerName(extraMeta?.white ?? headers.White, 'White'),
+    black: cleanPlayerName(extraMeta?.black ?? headers.Black, 'Black'),
     whiteElo: extraMeta?.whiteElo || headers.WhiteElo || undefined,
     blackElo: extraMeta?.blackElo || headers.BlackElo || undefined,
     result: extraMeta?.result || headers.Result || '*',
@@ -78,16 +86,140 @@ export function parsePgnToGame(
   };
 }
 
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_CHESSCOM_ARCHIVES = 12;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseRetryAfterMs(headerVal: string | null): number | null {
+  if (!headerVal) return null;
+  const secs = Number(headerVal);
+  if (Number.isFinite(secs) && secs >= 0) {
+    return Math.min(3000, Math.round(secs * 1000));
+  }
+  return null;
+}
+
+export class ApiRateLimitError extends Error {
+  constructor(serviceName: string) {
+    super(`${serviceName} is temporarily rate-limiting requests. Wait a few seconds and try again.`);
+    this.name = 'ApiRateLimitError';
+  }
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit | undefined,
+  options: { serviceName: string; maxRetries?: number; retryDelayMs?: number }
+): Promise<Response> {
+  const { serviceName, maxRetries = 2, retryDelayMs } = options;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
+        const waitMs =
+          retryDelayMs ??
+          parseRetryAfterMs(res.headers.get('Retry-After')) ??
+          450 * (attempt + 1);
+        await sleep(waitMs);
+        continue;
+      }
+      return res;
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      if (attempt < maxRetries) {
+        await sleep(retryDelayMs ?? 450 * (attempt + 1));
+        continue;
+      }
+      throw new Error(
+        isAbort
+          ? `Request to ${serviceName} timed out. Check your connection and try again.`
+          : `Could not reach ${serviceName}. Check your connection and try again.`
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw new Error(`Could not reach ${serviceName}.`);
+}
+
+/**
+ * Verify that a public Chess.com or Lichess profile exists before saving it.
+ */
+export async function verifyPublicPlayer(
+  platform: 'chesscom' | 'lichess',
+  username: string
+): Promise<{ displayName: string }> {
+  const clean = username.trim();
+  if (!clean) {
+    throw new Error(`Enter a ${platform === 'chesscom' ? 'Chess.com' : 'Lichess'} username.`);
+  }
+
+  if (platform === 'chesscom') {
+    const res = await fetchWithRetry(
+      `https://api.chess.com/pub/player/${encodeURIComponent(clean.toLowerCase())}`,
+      undefined,
+      { serviceName: 'Chess.com', maxRetries: 1 }
+    );
+    if (res.status === 404) {
+      throw new Error(`Chess.com user "${clean}" not found.`);
+    }
+    if (res.status === 429) {
+      throw new ApiRateLimitError('Chess.com');
+    }
+    if (!res.ok) {
+      throw new Error(`Chess.com API returned ${res.status}. Please try again.`);
+    }
+    const profile = (await res.json()) as { username?: string };
+    return { displayName: profile.username || clean };
+  }
+
+  const res = await fetchWithRetry(
+    `https://lichess.org/api/user/${encodeURIComponent(clean)}`,
+    { headers: { Accept: 'application/json' } },
+    { serviceName: 'Lichess', maxRetries: 1 }
+  );
+  if (res.status === 404) {
+    throw new Error(`Lichess user "${clean}" not found.`);
+  }
+  if (res.status === 429) {
+    throw new ApiRateLimitError('Lichess');
+  }
+  if (!res.ok) {
+    throw new Error(`Lichess API returned ${res.status}. Please try again.`);
+  }
+  const profile = (await res.json()) as { username?: string };
+  return { displayName: profile.username || clean };
+}
+
 /**
  * Fetch recent games from Chess.com Public API (no API key required).
  */
-export async function fetchChessComGames(username: string, limit = 15): Promise<RemoteGameSummary[]> {
+export async function fetchChessComGames(
+  username: string,
+  limit = 15,
+  retryDelayMs?: number
+): Promise<RemoteGameSummary[]> {
   const user = username.trim().toLowerCase();
   if (!user) throw new Error('Enter a Chess.com username.');
 
-  const archivesRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/archives`);
+  const archivesRes = await fetchWithRetry(
+    `https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/archives`,
+    undefined,
+    { serviceName: 'Chess.com', retryDelayMs }
+  );
   if (archivesRes.status === 404) {
     throw new Error(`Chess.com user "${username}" not found.`);
+  }
+  if (archivesRes.status === 429) {
+    throw new ApiRateLimitError('Chess.com');
   }
   if (!archivesRes.ok) {
     throw new Error(`Chess.com API returned ${archivesRes.status}. Please try again.`);
@@ -100,9 +232,19 @@ export async function fetchChessComGames(username: string, limit = 15): Promise<
   }
 
   const summaries: RemoteGameSummary[] = [];
+  const oldestIdx = Math.max(0, archives.length - MAX_CHESSCOM_ARCHIVES);
   // Fetch from newest archive backward until we have enough games
-  for (let i = archives.length - 1; i >= 0 && summaries.length < limit; i--) {
-    const res = await fetch(archives[i]);
+  for (let i = archives.length - 1; i >= oldestIdx && summaries.length < limit; i--) {
+    const res = await fetchWithRetry(archives[i], undefined, {
+      serviceName: 'Chess.com',
+      retryDelayMs,
+    });
+    if (res.status === 429) {
+      if (summaries.length === 0) {
+        throw new ApiRateLimitError('Chess.com');
+      }
+      break;
+    }
     if (!res.ok) continue;
     const data = (await res.json()) as {
       games?: Array<{
@@ -170,14 +312,17 @@ export async function fetchLichessGames(username: string, limit = 15): Promise<R
   if (!user) throw new Error('Enter a Lichess username.');
 
   const url = `https://lichess.org/api/games/user/${encodeURIComponent(user)}?max=${limit}&pgnInJson=true&opening=true`;
-  const res = await fetch(url, {
-    headers: {
-      Accept: 'application/x-ndjson',
-    },
-  });
+  const res = await fetchWithRetry(
+    url,
+    { headers: { Accept: 'application/x-ndjson' } },
+    { serviceName: 'Lichess' }
+  );
 
   if (res.status === 404) {
     throw new Error(`Lichess user "${username}" not found.`);
+  }
+  if (res.status === 429) {
+    throw new ApiRateLimitError('Lichess');
   }
   if (!res.ok) {
     throw new Error(`Lichess API returned ${res.status}. Please try again.`);
@@ -247,9 +392,14 @@ export async function fetchLichessGameByUrl(urlOrId: string): Promise<string | n
   const match = urlOrId.trim().match(/lichess\.org\/([a-zA-Z0-9]{8})/);
   if (!match) return null;
   const gameId = match[1];
-  const res = await fetch(`https://lichess.org/game/export/${gameId}?clocks=0&evals=0`, {
-    headers: { Accept: 'application/x-chess-pgn' },
-  });
+  const res = await fetchWithRetry(
+    `https://lichess.org/game/export/${gameId}?clocks=0&evals=0`,
+    { headers: { Accept: 'application/x-chess-pgn' } },
+    { serviceName: 'Lichess' }
+  );
+  if (res.status === 429) {
+    throw new ApiRateLimitError('Lichess');
+  }
   if (!res.ok) {
     throw new Error(`Could not fetch Lichess game ${gameId}.`);
   }

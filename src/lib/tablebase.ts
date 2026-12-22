@@ -1,6 +1,18 @@
 import { Chess } from 'chess.js';
 import type { EngineLine, PositionAnalysis, Side } from '../types/chess';
 import { scoreToWhiteWinChance } from './evalMath';
+import { fenPositionKey } from '../data/openings';
+
+const TABLEBASE_TIMEOUT_MS = 1500;
+const TABLEBASE_COOLDOWN_MS = 60_000;
+
+const tablebaseCache = new Map<string, PositionAnalysis | null>();
+let tablebaseCooldownUntil = 0;
+
+export function clearTablebaseCache(): void {
+  tablebaseCache.clear();
+  tablebaseCooldownUntil = 0;
+}
 
 export interface TablebaseMoveEntry {
   uci: string;
@@ -97,18 +109,37 @@ export function parseTablebaseResponse(
 export async function queryLichessTablebase(fen: string): Promise<PositionAnalysis | null> {
   if (countPiecesOnBoard(fen) > 7) return null;
 
+  const key = fenPositionKey(fen);
+  if (tablebaseCache.has(key)) {
+    return tablebaseCache.get(key) ?? null;
+  }
+
+  if (Date.now() < tablebaseCooldownUntil) {
+    return null;
+  }
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), TABLEBASE_TIMEOUT_MS);
 
   try {
     const res = await fetch(
       `https://tablebase.lichess.ovh/standard?fen=${encodeURIComponent(fen)}`,
       { signal: controller.signal }
     );
-    if (!res.ok) return null;
+    if (res.status === 429 || res.status >= 500) {
+      tablebaseCooldownUntil = Date.now() + TABLEBASE_COOLDOWN_MS;
+      return null;
+    }
+    if (!res.ok) {
+      tablebaseCache.set(key, null);
+      return null;
+    }
     const data = (await res.json()) as TablebaseApiResponse;
-    return parseTablebaseResponse(fen, data);
+    const parsed = parseTablebaseResponse(fen, data);
+    tablebaseCache.set(key, parsed);
+    return parsed;
   } catch {
+    tablebaseCooldownUntil = Date.now() + TABLEBASE_COOLDOWN_MS;
     return null;
   } finally {
     clearTimeout(timer);

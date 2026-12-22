@@ -1,8 +1,16 @@
 import { Chess } from 'chess.js';
 import type { EngineLine, LoadedGame, PositionAnalysis } from '../types/chess';
-import { scoreToWhiteWinChance } from './evalMath';
+import { scoreToWhiteWinChance, winChanceForSide } from './evalMath';
 import { uciLineToSan } from './tactics';
 import { countPiecesOnBoard, queryLichessTablebase } from './tablebase';
+
+export interface AnalyzeGameOptions {
+  bookMask?: boolean[];
+  onPositionUpdate?: (
+    evals: Array<PositionAnalysis | undefined>,
+    meta: { pct: number; label: string; pass: 'preview' | 'refining' }
+  ) => void;
+}
 
 interface RawPv {
   multipv: number;
@@ -29,7 +37,7 @@ export class StockfishAnalyzer {
   async init(): Promise<void> {
     if (this.worker && this.ready) return;
 
-    this.worker = new Worker('/stockfish/stockfish-19-lite-single.js');
+    this.worker = new Worker(`${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`);
 
     await new Promise<void>((resolve, reject) => {
       const worker = this.worker!;
@@ -210,9 +218,14 @@ export class StockfishAnalyzer {
   }
 
   /**
-   * Evaluate a single FEN position at the given depth (and optional MultiPV override).
+   * Evaluate a single FEN position at the given depth (and optional MultiPV / timeout override).
    */
-  async evaluatePosition(fen: string, depth: number, multiPv: 1 | 2 | 3 = 2): Promise<PositionAnalysis> {
+  async evaluatePosition(
+    fen: string,
+    depth: number,
+    multiPv: 1 | 2 | 3 = 2,
+    maxTimeMs = 25000
+  ): Promise<PositionAnalysis> {
     await this.init();
     await this.waitForPendingStop();
     if (this.currentMultiPv !== multiPv) {
@@ -283,7 +296,7 @@ export class StockfishAnalyzer {
         };
         worker.postMessage('stop');
         resolve(null);
-      }, 25000);
+      }, maxTimeMs);
 
       this.currentListener = (line: string) => {
         if (settled || searchId !== this.activeSearchId) return;
@@ -355,13 +368,16 @@ export class StockfishAnalyzer {
   }
 
   /**
-   * Analyze every position in a loaded game in reverse order (endgame -> opening)
-   * so Stockfish reuses its transposition table across consecutive positions.
+   * Two-pass progressive game analysis:
+   *  1. Forward quick scan (MultiPV = 1, depth <= 10) streaming live move-by-move results.
+   *  2. Targeted refinement at target depth with MultiPV = 2 only on near-best candidate moves
+   *     (needed for Great/Brilliant/alternate lines), skipping full depth on early book lines.
    */
   async analyzeGame(
     game: LoadedGame,
     depth: number,
-    onProgress: (done: number, total: number, lastEval?: PositionAnalysis) => void
+    onProgress: (done: number, total: number, lastEval?: PositionAnalysis) => void,
+    options?: AnalyzeGameOptions
   ): Promise<PositionAnalysis[]> {
     this.cancelled = false;
     await this.init();
@@ -371,14 +387,70 @@ export class StockfishAnalyzer {
 
     const total = game.fens.length;
     const results: PositionAnalysis[] = new Array(total);
+    const { bookMask, onPositionUpdate } = options ?? {};
 
-    for (let i = total - 1; i >= 0; i--) {
+    const pass1Depth = depth <= 12 ? depth : 10;
+    const pass1Weight = depth > 12 ? 40 : 80;
+
+    // Pass 1: Fast forward scan (MultiPV = 1) so moves stream into the UI immediately
+    for (let i = 0; i < total; i++) {
       if (this.cancelled) {
         throw new Error('Analysis cancelled');
       }
-      const ev = await this.evaluatePosition(game.fens[i], depth);
+      const d = bookMask?.[i] ? Math.min(pass1Depth, 10) : pass1Depth;
+      const ev = await this.evaluatePosition(game.fens[i], d, 1, 2500);
       results[i] = ev;
-      onProgress(total - i, total, ev);
+      const pct = Math.round(((i + 1) / total) * pass1Weight);
+      const label = `Quick scan (${Math.min(i + 1, game.moves.length)}/${game.moves.length})`;
+      onPositionUpdate?.([...results], { pct, label, pass: 'preview' });
+      onProgress(Math.round((pct / 100) * total), total, ev);
+    }
+
+    // Decide which positions need Pass 2 full depth and/or MultiPV = 2
+    const refineTargets: Array<{ idx: number; multiPv: 1 | 2 }> = [];
+    for (let i = 0; i < total; i++) {
+      if (bookMask?.[i]) continue;
+      if (results[i].lines.length === 0) continue; // Terminal mate/stalemate already exact
+
+      let needsMultiPv2 = false;
+      if (i < game.moves.length) {
+        const move = game.moves[i];
+        const evBefore = results[i];
+        const evAfter = results[i + 1];
+        const isBest = evBefore.bestMoveUci !== null && evBefore.bestMoveUci === move.uci;
+        const winBefore = winChanceForSide(evBefore.winChanceWhite, move.side);
+        const winAfter = winChanceForSide(evAfter.winChanceWhite, move.side);
+        const estLoss = isBest ? 0 : Math.max(0, winBefore - winAfter);
+        if (estLoss <= 2.5) {
+          needsMultiPv2 = true;
+        }
+      }
+
+      if (depth > 12 || needsMultiPv2) {
+        refineTargets.push({ idx: i, multiPv: needsMultiPv2 ? 2 : 1 });
+      }
+    }
+
+    // Pass 2: Refine non-book positions at target depth (capped softly per position)
+    const refineTimeout = depth >= 20 ? 5500 : depth >= 16 ? 3200 : 2500;
+    for (let k = 0; k < refineTargets.length; k++) {
+      if (this.cancelled) {
+        throw new Error('Analysis cancelled');
+      }
+      const { idx, multiPv } = refineTargets[k];
+      const ev = await this.evaluatePosition(game.fens[idx], depth, multiPv, refineTimeout);
+      results[idx] = ev;
+      const pct = Math.min(
+        100,
+        pass1Weight + Math.round(((k + 1) / Math.max(1, refineTargets.length)) * (100 - pass1Weight))
+      );
+      const label = `Depth ${depth} review (${k + 1}/${refineTargets.length})`;
+      onPositionUpdate?.([...results], { pct, label, pass: 'refining' });
+      onProgress(Math.round((pct / 100) * total), total, ev);
+    }
+
+    if (refineTargets.length === 0) {
+      onProgress(total, total, results[total - 1]);
     }
 
     return results;

@@ -1,6 +1,6 @@
 # Calibration Results
 
-This document records measurement runs from `scripts/calibrate.ts` comparing ChessLens's move classifications and accuracy scores against Lichess's `[%eval ...]` annotations (and NAGs when present).
+This document records measurement runs from `scripts/calibrate.ts` comparing Kairo's move classifications and accuracy scores against Lichess's `[%eval ...]` annotations (and NAGs when present).
 
 > **Note:** Do not tune thresholds based on a single small sample. Collect a representative batch (e.g., 20–50 games across different ratings and time controls) first.
 
@@ -16,7 +16,7 @@ This document records measurement runs from `scripts/calibrate.ts` comparing Che
 ## Reference Methodology
 
 - **Lichess reference classes:** Uses explicit Lichess NAGs (`$4` blunder, `$2` mistake, `$6` inaccuracy) when present; otherwise derives them from Lichess's `[%eval ...]` win-chance drop using Lichess's public thresholds (`>= 10%` inaccuracy, `>= 15%` mistake, `>= 20%` blunder).
-- **ChessLens classes & accuracy:** Uses `classifyMove` and `aggregateAccuracy` directly from `src/lib/evalMath.ts` on local Stockfish 19 lite-single WASM evaluations (`MultiPV = 2`).
+- **Kairo classes & accuracy:** Uses `classifyMove` and `aggregateAccuracy` directly from `src/lib/evalMath.ts` on local Stockfish 19 lite-single WASM evaluations (`MultiPV = 2`).
 - **Note on sacrifice/book flags:** The script sets `isBook: false` and `isSacrifice: false` to isolate pure win-loss threshold calibration.
 
 ## Runs Log

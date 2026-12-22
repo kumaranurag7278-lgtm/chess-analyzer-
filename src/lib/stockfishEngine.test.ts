@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StockfishAnalyzer } from './stockfishEngine';
+import { parsePgnToGame } from './importers';
 
 class FakeWorker {
   onmessage: ((e: MessageEvent) => void) | null = null;
@@ -77,6 +78,58 @@ describe('StockfishAnalyzer race condition', () => {
     // Second search must NOT have resolved early with search 1's 'e2e4'
     expect(res2.bestMoveUci).toBe('g1f3');
     expect(res2.scoreCpWhite).toBe(150); // Black to move: -(-150) = +150
+    analyzer.dispose();
+  });
+
+  it('streams forward Pass 1 results and only upgrades non-book positions in Pass 2', async () => {
+    class StreamWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      multiPvCommands: string[] = [];
+      postMessage(msg: string) {
+        if (msg === 'uci') queueMicrotask(() => this.emit('uciok'));
+        else if (msg === 'isready') queueMicrotask(() => this.emit('readyok'));
+        else if (msg.startsWith('setoption name MultiPV')) this.multiPvCommands.push(msg);
+        else if (msg.startsWith('go depth')) {
+          queueMicrotask(() => {
+            this.emit('info depth 10 multipv 1 score cp 25 pv e2e4 e7e5');
+            this.emit('bestmove e2e4');
+          });
+        }
+      }
+      terminate() {}
+      emit(line: string) {
+        this.onmessage?.({ data: line } as MessageEvent);
+      }
+    }
+
+    vi.useRealTimers();
+    vi.stubGlobal('Worker', StreamWorker);
+
+    const analyzer = new StockfishAnalyzer();
+    const game = parsePgnToGame('1. e4 e5 2. Nf3 *', 'pgn'); // 4 FENs
+    const seenPasses: Array<'preview' | 'refining'> = [];
+    const seenPreviewLengths: number[] = [];
+
+    const results = await analyzer.analyzeGame(
+      game,
+      16,
+      () => {},
+      {
+        bookMask: [true, true, false, false],
+        onPositionUpdate: (evals, meta) => {
+          seenPasses.push(meta.pass);
+          if (meta.pass === 'preview') {
+            seenPreviewLengths.push(evals.filter(Boolean).length);
+          }
+        },
+      }
+    );
+
+    expect(results).toHaveLength(4);
+    expect(seenPreviewLengths).toEqual([1, 2, 3, 4]); // strictly forward streaming
+    expect(seenPasses).toContain('preview');
+    expect(seenPasses).toContain('refining');
     analyzer.dispose();
   });
 });

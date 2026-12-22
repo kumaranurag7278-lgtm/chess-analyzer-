@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "calibrate": "tsx scripts/calibrate.ts",
+    "fetch-lichess": "tsx scripts/fetch-lichess.ts",
     "preview": "vite preview"
   },
   "dependencies": {
