@@ -7,6 +7,8 @@ import { MoveBadge } from './MoveBadge';
 import { ErrorBoundary } from './ErrorBoundary';
 import { EmptyGameState } from './EmptyGameState';
 import { ReportPanel } from './ReportPanel';
+import { CoachPanel } from './CoachPanel';
+import { AnalysisSidebar } from './AnalysisSidebar';
 import { PlayerReviewView } from './PlayerReviewView';
 
 describe('UI component SSR smoke tests', () => {
@@ -87,6 +89,89 @@ describe('UI component SSR smoke tests', () => {
     expect(html).toContain('Brilliant');
     expect(html).toContain('Miss');
     expect(html).toContain('Blunder');
+
+    const coachHtml = renderToStaticMarkup(
+      <CoachPanel
+        move={sample.analyzedMoves[1] ?? sample.analyzedMoves[0]}
+        analyzedMoves={sample.analyzedMoves}
+        reviewSide="w"
+        mySide="w"
+        onToggleIncludeOpponent={() => {}}
+        hasAnalysis={true}
+        isAnalyzing={false}
+        showArrows={true}
+        onToggleArrows={() => {}}
+        onSelectPly={() => {}}
+        onStartAnalyze={() => {}}
+        onJumpNextKeyMoment={() => {}}
+        hasNextKeyMoment={true}
+        previewLineKind={null}
+        previewStep={0}
+        onPreviewMove={() => {}}
+        onExitPreview={() => {}}
+        retryActive={false}
+        retryIndex={0}
+        retryTotal={0}
+        retryStatus="prompt"
+        retryWrongSan={null}
+        onStartRetry={() => {}}
+        onRetryHint={() => {}}
+        onRetryReveal={() => {}}
+        onRetryNext={() => {}}
+        onRetryExit={() => {}}
+        hasGeminiKey={false}
+        aiLoading={false}
+        aiError={null}
+        onAskAiForMove={() => {}}
+      />
+    );
+    expect(coachHtml).toContain('My moves (White)');
+    expect(coachHtml).toContain('+ Opponent');
+
+    const collapsedSidebarHtml = renderToStaticMarkup(
+      <AnalysisSidebar
+        activeTab="coach"
+        onSelectTab={() => {}}
+        collapsed={true}
+        onToggleCollapse={() => {}}
+        game={game}
+        analyzedMoves={sample.analyzedMoves}
+        report={sample.report}
+        activeMove={null}
+        reviewSide={null}
+        isAnalyzing={false}
+        progressPct={0}
+        analysisError={null}
+        nextKeyPly={null}
+        previewLineKind={null}
+        previewStep={0}
+        onSelectPly={() => {}}
+        onStartAnalyze={() => {}}
+        onJumpNextKey={() => {}}
+        onPreviewMove={() => {}}
+        onExitPreview={() => {}}
+        showArrows={true}
+        onToggleArrows={() => {}}
+        retryActive={false}
+        retryIndex={0}
+        retryTotal={0}
+        retryStatus="prompt"
+        retryWrongSan={null}
+        onStartRetry={() => {}}
+        onRetryHint={() => {}}
+        onRetryReveal={() => {}}
+        onRetryNext={() => {}}
+        onRetryExit={() => {}}
+        hasGeminiKey={false}
+        aiMoveLoading={false}
+        aiMoveError={null}
+        aiSummaryLoading={false}
+        aiSummaryError={null}
+        onAskAiForMove={() => {}}
+        onGenerateAiSummary={() => {}}
+      />
+    );
+    expect(collapsedSidebarHtml).toContain('Expand Coach panel');
   });
 
   it('renders PlayerReviewView in empty state (demo button) and with the 10-game demo report', async () => {

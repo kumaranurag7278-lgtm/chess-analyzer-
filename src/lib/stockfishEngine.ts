@@ -398,7 +398,7 @@ export class StockfishAnalyzer {
         throw new Error('Analysis cancelled');
       }
       const d = bookMask?.[i] ? Math.min(pass1Depth, 10) : pass1Depth;
-      const ev = await this.evaluatePosition(game.fens[i], d, 1, 2500);
+      const ev = await this.evaluatePosition(game.fens[i], d, 1, 1500);
       results[i] = ev;
       const pct = Math.round(((i + 1) / total) * pass1Weight);
       const label = `Quick scan (${Math.min(i + 1, game.moves.length)}/${game.moves.length})`;
@@ -406,33 +406,72 @@ export class StockfishAnalyzer {
       onProgress(Math.round((pct / 100) * total), total, ev);
     }
 
-    // Decide which positions need Pass 2 full depth and/or MultiPV = 2
-    const refineTargets: Array<{ idx: number; multiPv: 1 | 2 }> = [];
-    for (let i = 0; i < total; i++) {
-      if (bookMask?.[i]) continue;
-      if (results[i].lines.length === 0) continue; // Terminal mate/stalemate already exact
-
-      let needsMultiPv2 = false;
-      if (i < game.moves.length) {
-        const move = game.moves[i];
-        const evBefore = results[i];
-        const evAfter = results[i + 1];
-        const isBest = evBefore.bestMoveUci !== null && evBefore.bestMoveUci === move.uci;
-        const winBefore = winChanceForSide(evBefore.winChanceWhite, move.side);
-        const winAfter = winChanceForSide(evAfter.winChanceWhite, move.side);
-        const estLoss = isBest ? 0 : Math.max(0, winBefore - winAfter);
-        if (estLoss <= 2.5) {
-          needsMultiPv2 = true;
-        }
+    // Helper: skip forced 1-move positions and already-decided (>97% / <3%) non-mate positions
+    const canRefinePos = (idx: number): boolean => {
+      if (idx < 0 || idx >= total) return false;
+      if (bookMask?.[idx]) return false;
+      const ev = results[idx];
+      if (!ev || ev.lines.length === 0) return false;
+      if (ev.scoreMateWhite === null && (ev.winChanceWhite >= 97 || ev.winChanceWhite <= 3)) {
+        return false;
       }
+      try {
+        if (new Chess(game.fens[idx]).moves().length <= 1) return false;
+      } catch {
+        return false;
+      }
+      return true;
+    };
 
-      if (depth > 12 || needsMultiPv2) {
-        refineTargets.push({ idx: i, multiPv: needsMultiPv2 ? 2 : 1 });
+    // Estimate per-move loss from Pass 1 and focus Pass 2 on critical/turning-point windows
+    const multiPvMap = new Map<number, 1 | 2>();
+    const markTarget = (idx: number, multiPv: 1 | 2) => {
+      if (!canRefinePos(idx)) return;
+      const prev = multiPvMap.get(idx);
+      if (!prev || multiPv > prev) {
+        multiPvMap.set(idx, multiPv);
+      }
+    };
+
+    for (let i = 0; i < game.moves.length; i++) {
+      const move = game.moves[i];
+      const evBefore = results[i];
+      const evAfter = results[i + 1];
+      const isBest = evBefore.bestMoveUci !== null && evBefore.bestMoveUci === move.uci;
+      const winBefore = winChanceForSide(evBefore.winChanceWhite, move.side);
+      const winAfter = winChanceForSide(evAfter.winChanceWhite, move.side);
+      const estLoss = isBest ? 0 : Math.max(0, winBefore - winAfter);
+
+      const isCriticalSwing = estLoss >= 4.0;
+      const isSharpCandidate =
+        estLoss <= 2.5 &&
+        (Boolean(move.captured || move.promotion) ||
+          /[+#]/.test(move.san) ||
+          evBefore.scoreMateWhite !== null ||
+          (evBefore.winChanceWhite >= 15 && evBefore.winChanceWhite <= 85));
+
+      if (depth >= 20) {
+        markTarget(i, estLoss <= 2.5 ? 2 : 1);
+      } else if (depth > 12) {
+        // Standard (16): refine critical turning-point windows (before & after) + sharp near-best moves
+        if (isCriticalSwing) {
+          markTarget(i, 1);
+          markTarget(i + 1, 1);
+        } else if (isSharpCandidate) {
+          markTarget(i, 2);
+        }
+      } else if (isSharpCandidate) {
+        // Fast (12): upgrade sharp/contested top moves to MultiPV = 2
+        markTarget(i, 2);
       }
     }
 
-    // Pass 2: Refine non-book positions at target depth (capped softly per position)
-    const refineTimeout = depth >= 20 ? 5500 : depth >= 16 ? 3200 : 2500;
+    const refineTargets = Array.from(multiPvMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([idx, multiPv]) => ({ idx, multiPv }));
+
+    // Pass 2: Refine selected critical positions with tighter movetime cap (1200ms at Depth 16)
+    const refineTimeout = depth >= 20 ? 2400 : 1200;
     for (let k = 0; k < refineTargets.length; k++) {
       if (this.cancelled) {
         throw new Error('Analysis cancelled');

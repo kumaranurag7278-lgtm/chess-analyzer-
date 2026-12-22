@@ -20,6 +20,8 @@ interface CoachPanelProps {
   move: AnalyzedMove | null;
   analyzedMoves?: AnalyzedMove[];
   reviewSide?: Side | null;
+  mySide?: Side;
+  onToggleIncludeOpponent?: (includeOpponent: boolean) => void;
   hasAnalysis: boolean;
   isAnalyzing: boolean;
   showArrows: boolean;
@@ -83,6 +85,8 @@ export function CoachPanel({
   move,
   analyzedMoves = [],
   reviewSide = null,
+  mySide = 'w',
+  onToggleIncludeOpponent,
   hasAnalysis,
   isAnalyzing,
   showArrows,
@@ -130,6 +134,39 @@ export function CoachPanel({
     .sort((a, b) => b.winLoss - a.winLoss)
     .slice(0, 5);
 
+  const reviewScopeToggle =
+    hasAnalysis && onToggleIncludeOpponent ? (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          paddingTop: 2,
+        }}
+      >
+        <span className="hint-text" style={{ margin: 0 }}>
+          Review scope
+        </span>
+        <div className="review-pill-group" role="group" aria-label="Review scope">
+          <button
+            type="button"
+            className={`review-filter-pill ${reviewSide !== null ? 'active' : ''}`}
+            onClick={() => onToggleIncludeOpponent(false)}
+          >
+            My moves ({mySide === 'w' ? 'White' : 'Black'})
+          </button>
+          <button
+            type="button"
+            className={`review-filter-pill ${reviewSide === null ? 'active' : ''}`}
+            onClick={() => onToggleIncludeOpponent(true)}
+          >
+            + Opponent
+          </button>
+        </div>
+      </div>
+    ) : null;
+
   const keyMomentsList =
     keyMoments.length > 0 && onSelectPly ? (
       <div className="key-moments-section">
@@ -161,8 +198,11 @@ export function CoachPanel({
             );
           })}
         </div>
+        {reviewScopeToggle}
       </div>
-    ) : null;
+    ) : (
+      reviewScopeToggle
+    );
 
   const activeVariation =
     variationIndex >= 0 && variationIndex < variationMoves.length
@@ -475,7 +515,7 @@ export function CoachPanel({
         </div>
 
         <p className="coach-explanation-text">
-          Only your moves are reviewed in account games. Step forward to inspect your reply and best move.
+          Showing only your moves. Switch to &ldquo;+ Opponent&rdquo; to inspect enemy mistakes too, or step forward for your reply.
         </p>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
@@ -483,6 +523,15 @@ export function CoachPanel({
             <button type="button" className="btn btn-primary btn-sm" onClick={onJumpNextKeyMoment}>
               Next Key Move
               <ArrowRight size={14} />
+            </button>
+          )}
+          {onToggleIncludeOpponent && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onToggleIncludeOpponent(true)}
+            >
+              Show opponent too
             </button>
           )}
           <button type="button" className="btn btn-sm" onClick={onStartRetry}>

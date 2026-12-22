@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { AnalyzedGameBundle, LoadedGame, Side } from './types/chess';
 import { SAMPLE_GAMES } from './data/sampleGames';
 import { fetchLichessGameByUrl, parsePgnToGame } from './lib/importers';
@@ -41,10 +42,13 @@ export default function App() {
   );
   const [currentPly, setCurrentPly] = useState(0);
   const [orientation, setOrientation] = useState<Side>(() => initialUrlImport?.side ?? 'w');
+  const [userSideHint, setUserSideHint] = useState<Side | null>(() => initialUrlImport?.side ?? null);
   const [reviewSide, setReviewSide] = useState<Side | null>(null);
   const [activeTab, setActiveTab] = useState<PanelTab>('coach');
   const [isPlaying, setIsPlaying] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -150,7 +154,9 @@ export default function App() {
           : acctLower && nextGame.meta.white.trim().toLowerCase() === acctLower
             ? 'w'
             : null;
-      setReviewSide(matchedAcctSide ?? (isAccountGame ? initialOrientation : null));
+      const detected = matchedAcctSide ?? (isAccountGame ? initialOrientation : null);
+      setUserSideHint(detected);
+      setReviewSide(detected);
       setActiveTab('coach');
       setView('board');
       showToast(
@@ -173,6 +179,7 @@ export default function App() {
       setIsPlaying(false);
       setHasLoadedGame(true);
       setFocusMode(false);
+      setUserSideHint(userSide);
       setReviewSide(userSide);
       setActiveTab('coach');
       setView('board');
@@ -188,6 +195,7 @@ export default function App() {
       setIsPlaying(false);
       setHasLoadedGame(true);
       setFocusMode(false);
+      setUserSideHint(userSide);
       setReviewSide(userSide);
       setActiveTab('coach');
       setView('board');
@@ -418,27 +426,65 @@ export default function App() {
           onLoadGame={(parsed) => handleLoadGame(parsed, 'w')}
         />
       ) : (
-        <main className={`workspace ${focusMode ? 'focus-mode' : ''}`}>
+        <main
+          className={[
+            'workspace',
+            focusMode ? 'focus-mode' : '',
+            leftCollapsed ? 'left-collapsed' : '',
+            rightCollapsed ? 'right-collapsed' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
           {!focusMode && (
-            <aside className="scoresheet-panel" aria-label="Move scoresheet">
-              <div className="scoresheet-header">
-                <span>Moves</span>
-                <span className="hint-text" style={{ fontFamily: 'var(--font-mono)' }}>
-                  {game.meta.result}
-                </span>
-              </div>
-              <div className="scoresheet-body scroller">
-                <MoveList
-                  game={game}
-                  analyzedMoves={analysis.analyzedMoves}
-                  currentPly={currentPly}
-                  reviewSide={reviewSide}
-                  onSelectPly={(ply) => {
-                    analysis.setRetryActive(false);
-                    selectPly(ply);
-                  }}
-                />
-              </div>
+            <aside
+              className={`scoresheet-panel ${leftCollapsed ? 'collapsed' : ''}`}
+              aria-label={leftCollapsed ? 'Move scoresheet (minimized)' : 'Move scoresheet'}
+            >
+              {leftCollapsed ? (
+                <button
+                  type="button"
+                  className="panel-rail-btn"
+                  onClick={() => setLeftCollapsed(false)}
+                  aria-label="Expand Moves panel"
+                  title="Show Moves"
+                >
+                  <PanelLeftOpen size={15} />
+                  <span className="panel-rail-label">Moves</span>
+                </button>
+              ) : (
+                <>
+                  <div className="scoresheet-header">
+                    <span>Moves</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="hint-text" style={{ fontFamily: 'var(--font-mono)' }}>
+                        {game.meta.result}
+                      </span>
+                      <button
+                        type="button"
+                        className="panel-collapse-btn"
+                        onClick={() => setLeftCollapsed(true)}
+                        aria-label="Minimize Moves panel"
+                        title="Minimize Moves"
+                      >
+                        <PanelLeftClose size={15} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="scoresheet-body scroller">
+                    <MoveList
+                      game={game}
+                      analyzedMoves={analysis.analyzedMoves}
+                      currentPly={currentPly}
+                      reviewSide={reviewSide}
+                      onSelectPly={(ply) => {
+                        analysis.setRetryActive(false);
+                        selectPly(ply);
+                      }}
+                    />
+                  </div>
+                </>
+              )}
             </aside>
           )}
 
@@ -595,11 +641,17 @@ export default function App() {
             <AnalysisSidebar
               activeTab={activeTab}
               onSelectTab={setActiveTab}
+              collapsed={rightCollapsed}
+              onToggleCollapse={() => setRightCollapsed((c) => !c)}
               game={game}
               analyzedMoves={analysis.analyzedMoves}
               report={analysis.report}
               activeMove={analysis.activeMove}
               reviewSide={reviewSide}
+              mySide={userSideHint ?? orientation}
+              onToggleIncludeOpponent={(includeOpp) =>
+                setReviewSide(includeOpp ? null : (userSideHint ?? orientation))
+              }
               isAnalyzing={analysis.isAnalyzing}
               progressPct={progressPct}
               analysisStatus={analysis.analysisStatus}

@@ -132,4 +132,59 @@ describe('StockfishAnalyzer race condition', () => {
     expect(seenPasses).toContain('refining');
     analyzer.dispose();
   });
+
+  it('skips Pass 2 on forced 1-legal-move positions and already-decided (>= 97%) non-mate positions', async () => {
+    class ForcedDecidedWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      searchedFens: string[] = [];
+      private currentFen = '';
+
+      postMessage(msg: string) {
+        if (msg === 'uci') queueMicrotask(() => this.emit('uciok'));
+        else if (msg === 'isready') queueMicrotask(() => this.emit('readyok'));
+        else if (msg.startsWith('position fen ')) {
+          this.currentFen = msg.slice('position fen '.length).trim();
+        } else if (msg.startsWith('go depth')) {
+          this.searchedFens.push(this.currentFen);
+          const fen = this.currentFen;
+          queueMicrotask(() => {
+            // Side to move evaluates as winning completely (+1500cp -> >= 99% White winChance when White to move)
+            this.emit('info depth 10 multipv 1 score cp 1500 pv h7h8q');
+            this.emit(`bestmove ${fen.includes(' w ') ? 'a1a2' : 'h8g8'}`);
+          });
+        }
+      }
+      terminate() {}
+      emit(line: string) {
+        this.onmessage?.({ data: line } as MessageEvent);
+      }
+    }
+
+    vi.useRealTimers();
+    const workerRef: ForcedDecidedWorker[] = [];
+    vi.stubGlobal(
+      'Worker',
+      class extends ForcedDecidedWorker {
+        constructor() {
+          super();
+          workerRef.push(this);
+        }
+      }
+    );
+
+    const analyzer = new StockfishAnalyzer();
+    // Forced 1-move check escape (h8 -> g8 is the only legal move) and decided >= 99% cp position
+    const pgn = `[SetUp "1"]\n[FEN "7k/R7/6K1/8/8/8/8/8 b - - 0 1"]\n\n1... Kg8 *`;
+    const game = parsePgnToGame(pgn, 'pgn');
+    const passes: string[] = [];
+
+    await analyzer.analyzeGame(game, 16, () => {}, {
+      onPositionUpdate: (_evals, meta) => passes.push(meta.pass),
+    });
+
+    // Only Pass 1 preview ran (Pass 2 skipped forced 1-move + decided positions)
+    expect(passes).not.toContain('refining');
+    analyzer.dispose();
+  });
 });

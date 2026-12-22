@@ -1,4 +1,4 @@
-import { BarChart3, MessageSquareText } from 'lucide-react';
+import { BarChart3, MessageSquareText, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import type {
   AnalyzedMove,
   GameReport,
@@ -14,11 +14,15 @@ export type PanelTab = 'coach' | 'report';
 interface AnalysisSidebarProps {
   activeTab: PanelTab;
   onSelectTab: (tab: PanelTab) => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   game: LoadedGame;
   analyzedMoves: AnalyzedMove[];
   report: GameReport | null;
   activeMove: AnalyzedMove | null;
   reviewSide?: Side | null;
+  mySide?: Side;
+  onToggleIncludeOpponent?: (includeOpponent: boolean) => void;
   isAnalyzing: boolean;
   progressPct: number;
   analysisStatus?: string;
@@ -70,11 +74,15 @@ interface AnalysisSidebarProps {
 export function AnalysisSidebar({
   activeTab,
   onSelectTab,
+  collapsed = false,
+  onToggleCollapse,
   game,
   analyzedMoves,
   report,
   activeMove,
   reviewSide = null,
+  mySide = 'w',
+  onToggleIncludeOpponent,
   isAnalyzing,
   progressPct,
   analysisStatus,
@@ -122,6 +130,23 @@ export function AnalysisSidebar({
   onAskAiForMove,
   onGenerateAiSummary,
 }: AnalysisSidebarProps) {
+  if (collapsed && onToggleCollapse) {
+    return (
+      <aside className="side-panel collapsed" aria-label="Coach panel (minimized)">
+        <button
+          type="button"
+          className="panel-rail-btn"
+          onClick={onToggleCollapse}
+          aria-label="Expand Coach panel"
+          title="Show Coach"
+        >
+          <PanelRightOpen size={15} />
+          <span className="panel-rail-label">{activeTab === 'report' ? 'Report' : 'Coach'}</span>
+        </button>
+      </aside>
+    );
+  }
+
   return (
     <aside className="side-panel">
       <div className="panel-tabs" role="tablist" aria-label="Coach views">
@@ -145,6 +170,17 @@ export function AnalysisSidebar({
           <BarChart3 size={14} />
           Report
         </button>
+        {onToggleCollapse && (
+          <button
+            type="button"
+            className="panel-collapse-btn"
+            onClick={onToggleCollapse}
+            aria-label="Minimize Coach panel"
+            title="Minimize Coach"
+          >
+            <PanelRightClose size={15} />
+          </button>
+        )}
       </div>
 
       <div className="panel-body scroller">
@@ -169,6 +205,8 @@ export function AnalysisSidebar({
             move={activeMove}
             analyzedMoves={analyzedMoves}
             reviewSide={reviewSide}
+            mySide={mySide}
+            onToggleIncludeOpponent={onToggleIncludeOpponent}
             hasAnalysis={analyzedMoves.length > 0}
             isAnalyzing={isAnalyzing}
             showArrows={showArrows}
