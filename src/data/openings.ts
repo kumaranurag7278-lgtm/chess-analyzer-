@@ -167,36 +167,42 @@ export function fenPositionKey(fen: string): string {
   return fen.split(' ').slice(0, 4).join(' ');
 }
 
-// Build fast lookup maps keyed by normalized SAN sequence AND by transposed FEN key
+// Build fast lookup maps lazily on first lookup so module import does zero Chess() work
 const OPENING_MAP = new Map<string, { eco: string; name: string }>();
 const PREFIX_MAP = new Map<string, { eco: string; name: string }>();
 const FEN_OPENING_MAP = new Map<string, { eco: string; name: string }>();
 const FEN_PREFIX_MAP = new Map<string, { eco: string; name: string }>();
+let mapsInitialized = false;
 
-for (const entry of OPENING_BOOK) {
-  const info = { eco: entry.eco, name: entry.name };
-  OPENING_MAP.set(entry.moves, info);
+function ensureOpeningMaps(): void {
+  if (mapsInitialized) return;
+  mapsInitialized = true;
 
-  const tokens = entry.moves.split(' ');
-  const chess = new Chess();
-  for (let i = 0; i < tokens.length; i++) {
-    try {
-      chess.move(tokens[i]);
-    } catch {
-      break;
-    }
-    const fKey = fenPositionKey(chess.fen());
-    if (i === tokens.length - 1) {
-      if (!FEN_OPENING_MAP.has(fKey)) {
-        FEN_OPENING_MAP.set(fKey, info);
+  for (const entry of OPENING_BOOK) {
+    const info = { eco: entry.eco, name: entry.name };
+    OPENING_MAP.set(entry.moves, info);
+
+    const tokens = entry.moves.split(' ');
+    const chess = new Chess();
+    for (let i = 0; i < tokens.length; i++) {
+      try {
+        chess.move(tokens[i]);
+      } catch {
+        break;
       }
-    } else {
-      const prefix = tokens.slice(0, i + 1).join(' ');
-      if (!PREFIX_MAP.has(prefix)) {
-        PREFIX_MAP.set(prefix, info);
-      }
-      if (!FEN_PREFIX_MAP.has(fKey)) {
-        FEN_PREFIX_MAP.set(fKey, info);
+      const fKey = fenPositionKey(chess.fen());
+      if (i === tokens.length - 1) {
+        if (!FEN_OPENING_MAP.has(fKey)) {
+          FEN_OPENING_MAP.set(fKey, info);
+        }
+      } else {
+        const prefix = tokens.slice(0, i + 1).join(' ');
+        if (!PREFIX_MAP.has(prefix)) {
+          PREFIX_MAP.set(prefix, info);
+        }
+        if (!FEN_PREFIX_MAP.has(fKey)) {
+          FEN_PREFIX_MAP.set(fKey, info);
+        }
       }
     }
   }
@@ -210,6 +216,7 @@ export function matchOpeningAtPly(
   name: string;
   isExactBook: boolean;
 } | null {
+  ensureOpeningMaps();
   const key = sansUpToPly.join(' ');
   const exact = OPENING_MAP.get(key);
   if (exact) {
@@ -247,6 +254,7 @@ export function findDeepestOpening(
   name: string;
   lastBookPly: number;
 } | null {
+  ensureOpeningMaps();
   let best: { eco: string; name: string; lastBookPly: number } | null = null;
   for (let i = 1; i <= Math.min(allSans.length, 20); i++) {
     const key = allSans.slice(0, i).join(' ');

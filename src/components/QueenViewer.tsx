@@ -30,7 +30,6 @@ function QueenMesh() {
   const latheGeometry = useMemo(() => {
     // Sleek minimalist Staunton queen profile (slender waist, crisp collar, clean coronet)
     const profile: THREE.Vector2[] = [
-      // Flat bottom + crisp stepped pedestal
       new THREE.Vector2(0.0, -1.45),
       new THREE.Vector2(0.60, -1.45),
       new THREE.Vector2(0.62, -1.36),
@@ -38,22 +37,18 @@ function QueenMesh() {
       new THREE.Vector2(0.50, -1.21),
       new THREE.Vector2(0.52, -1.15),
       new THREE.Vector2(0.42, -1.07),
-      // Slender concave stem
       new THREE.Vector2(0.28, -0.78),
       new THREE.Vector2(0.20, -0.35),
       new THREE.Vector2(0.17, 0.10),
       new THREE.Vector2(0.18, 0.42),
-      // Clean single architectural collar
       new THREE.Vector2(0.32, 0.48),
       new THREE.Vector2(0.34, 0.53),
       new THREE.Vector2(0.31, 0.58),
       new THREE.Vector2(0.20, 0.62),
-      // Flared coronet head
       new THREE.Vector2(0.24, 0.84),
       new THREE.Vector2(0.35, 1.07),
       new THREE.Vector2(0.41, 1.19),
       new THREE.Vector2(0.34, 1.20),
-      // Inner recessed crown dome
       new THREE.Vector2(0.23, 1.13),
       new THREE.Vector2(0.13, 1.19),
       new THREE.Vector2(0.0, 1.22),
@@ -61,11 +56,24 @@ function QueenMesh() {
     return new THREE.LatheGeometry(profile, 72);
   }, []);
 
+  const sharedMaterial = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#FF5A1F',
+        metalness: 0.3,
+        roughness: 0.35,
+        clearcoat: 0.6,
+        clearcoatRoughness: 0.18,
+      }),
+    []
+  );
+
   useEffect(() => {
     return () => {
       latheGeometry.dispose();
+      sharedMaterial.dispose();
     };
-  }, [latheGeometry]);
+  }, [latheGeometry, sharedMaterial]);
 
   const crownPositions = useMemo(() => {
     return Array.from({ length: CROWN_BALL_COUNT }, (_, idx) => {
@@ -80,38 +88,16 @@ function QueenMesh() {
 
   return (
     <group position={[0, 0.04, 0]}>
-      <mesh geometry={latheGeometry} castShadow receiveShadow>
-        <meshPhysicalMaterial
-          color="#FF5A1F"
-          metalness={0.3}
-          roughness={0.35}
-          clearcoat={0.6}
-          clearcoatRoughness={0.18}
-        />
-      </mesh>
+      <mesh geometry={latheGeometry} material={sharedMaterial} castShadow receiveShadow />
 
       {crownPositions.map((pos, idx) => (
-        <mesh key={idx} position={pos} castShadow>
+        <mesh key={idx} position={pos} material={sharedMaterial} castShadow>
           <sphereGeometry args={[0.052, 24, 24]} />
-          <meshPhysicalMaterial
-            color="#FF5A1F"
-            metalness={0.3}
-            roughness={0.35}
-            clearcoat={0.6}
-            clearcoatRoughness={0.18}
-          />
         </mesh>
       ))}
 
-      <mesh position={[0, 1.32, 0]} castShadow>
+      <mesh position={[0, 1.32, 0]} material={sharedMaterial} castShadow>
         <sphereGeometry args={[0.092, 32, 32]} />
-        <meshPhysicalMaterial
-          color="#FF5A1F"
-          metalness={0.3}
-          roughness={0.35}
-          clearcoat={0.6}
-          clearcoatRoughness={0.18}
-        />
       </mesh>
     </group>
   );
@@ -119,6 +105,7 @@ function QueenMesh() {
 
 export default function QueenViewer() {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null);
   const [webglSupported, setWebglSupported] = useState<boolean>(() => checkWebGLAvailable());
   const [isVisible, setIsVisible] = useState<boolean>(true);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
@@ -149,6 +136,18 @@ export default function QueenViewer() {
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (!canvasEl) return;
+    const handleLost = (e: Event) => {
+      e.preventDefault();
+      setWebglSupported(false);
+    };
+    canvasEl.addEventListener('webglcontextlost', handleLost, false);
+    return () => {
+      canvasEl.removeEventListener('webglcontextlost', handleLost, false);
+    };
+  }, [canvasEl]);
+
   const frameloop = !isVisible ? 'never' : prefersReducedMotion ? 'demand' : 'always';
 
   return (
@@ -163,15 +162,10 @@ export default function QueenViewer() {
           dpr={[1, 2]}
           frameloop={frameloop}
           camera={{ position: [0, 0.95, 5.4], fov: 32 }}
-          gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
+          gl={{ alpha: true, antialias: true }}
           style={{ width: '100%', height: '100%', background: 'transparent' }}
           onCreated={({ gl }) => {
-            const canvasEl = gl.domElement;
-            const handleLost = (e: Event) => {
-              e.preventDefault();
-              setWebglSupported(false);
-            };
-            canvasEl.addEventListener('webglcontextlost', handleLost, false);
+            setCanvasEl(gl.domElement);
           }}
         >
           <ambientLight intensity={0.42} />
@@ -210,6 +204,7 @@ export default function QueenViewer() {
 
           <ContactShadows
             position={[0, -1.42, 0]}
+            frames={1}
             opacity={0.38}
             scale={3.6}
             blur={2.5}
