@@ -15,7 +15,7 @@
 (function () {
   'use strict';
 
-  const DEFAULT_KAIRO_URL = 'http://localhost:5173';
+  const DEFAULT_KAIRO_URL = 'https://kumaranurag7278-lgtm.github.io/chess-analyzer-';
   const BTN_ID = 'kairo-review-btn';
   const STORAGE_KEY = 'kairoAppUrl';
 

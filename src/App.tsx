@@ -34,9 +34,6 @@ const PlayerReviewView = lazy(() =>
 const WalkthroughReel = lazy(() =>
   import('./components/WalkthroughReel').then((m) => ({ default: m.WalkthroughReel }))
 );
-const AccountModal = lazy(() =>
-  import('./components/AccountModal').then((m) => ({ default: m.AccountModal }))
-);
 import {
   buildShareGameUrl,
   clearPersistedSession,
@@ -104,7 +101,6 @@ export default function App() {
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
-  const [accountOpen, setAccountOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -360,7 +356,7 @@ export default function App() {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (importer.importOpen || settingsOpen || accountOpen || view !== 'board') return;
+      if (importer.importOpen || settingsOpen || view !== 'board') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -396,7 +392,6 @@ export default function App() {
   }, [
     importer.importOpen,
     settingsOpen,
-    accountOpen,
     view,
     analysis.retryActive,
     currentPly,
@@ -828,28 +823,6 @@ export default function App() {
         </Suspense>
       )}
 
-      {accountOpen && (
-        <Suspense fallback={null}>
-          <AccountModal
-            key={`acct-${account?.platform ?? 'none'}-${account?.username ?? ''}-${accountOpen}`}
-            open={accountOpen}
-            account={account}
-            onClose={() => setAccountOpen(false)}
-            onConnect={connectAccount}
-            onSignOut={signOutAccount}
-            onOpenMyGames={() => importer.openImportModal(true)}
-            onStartMyReview={(acct) => {
-              setView('career');
-              void importer.startCareerScan({
-                platform: acct.platform,
-                username: acct.username,
-                count: 10,
-                mode: 'deep_hybrid',
-              });
-            }}
-          />
-        </Suspense>
-      )}
       {importer.importOpen && (
         <Suspense fallback={null}>
           <ImportModal
