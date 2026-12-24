@@ -242,4 +242,99 @@ describe('StockfishAnalyzer race condition', () => {
     analyzer.dispose();
     expect(terminated).toHaveLength(3);
   });
+
+  it('serializes concurrent evaluatePosition calls without clobbering and marks timedOut when deadline hits', async () => {
+    class ConcurrentTimeoutWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      activeGo = 0;
+
+      postMessage(msg: string) {
+        if (msg === 'uci') queueMicrotask(() => this.emit('uciok'));
+        else if (msg === 'isready') queueMicrotask(() => this.emit('readyok'));
+        else if (msg.startsWith('go depth')) {
+          this.activeGo++;
+          const call = this.activeGo;
+          if (call === 1) {
+            // Hang first call so it times out
+            return;
+          }
+          setTimeout(() => {
+            this.emit('info depth 12 multipv 1 score cp 75 pv d2d4 d7d5');
+            this.emit('bestmove d2d4');
+          }, 15);
+        } else if (msg === 'stop' && this.activeGo > 0) {
+          setTimeout(() => this.emit('bestmove e2e4'), 5);
+        }
+      }
+
+      terminate() {}
+      emit(line: string) {
+        this.onmessage?.({ data: line } as MessageEvent);
+      }
+    }
+
+    vi.useRealTimers();
+    vi.stubGlobal('Worker', ConcurrentTimeoutWorker);
+
+    const analyzer = new StockfishAnalyzer({ poolSize: 1 });
+    const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const [r1, r2] = await Promise.all([
+      analyzer.evaluatePosition(startFen, 16, 1, 25),
+      analyzer.evaluatePosition(startFen, 16, 1, 500),
+    ]);
+
+    expect(r1.timedOut).toBe(true);
+    expect(r2.timedOut).toBeUndefined();
+    expect(r2.bestMoveUci).toBe('d2d4');
+    expect(r2.scoreCpWhite).toBe(75);
+    analyzer.dispose();
+  });
+
+  it('rescues timed-out Pass 1 positions during Pass 2 refinement', async () => {
+    class RescueWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      private fen = '';
+
+      postMessage(msg: string) {
+        if (msg === 'uci') queueMicrotask(() => this.emit('uciok'));
+        else if (msg === 'isready') queueMicrotask(() => this.emit('readyok'));
+        else if (msg.startsWith('position fen ')) {
+          this.fen = msg.slice('position fen '.length).trim();
+        } else if (msg.startsWith('go depth 10')) {
+          // Hang Pass 1 on move 1 (white's 2nd position before e5) -> 0 lines & timedOut
+          if (this.fen.includes('4P3')) return;
+          queueMicrotask(() => {
+            this.emit('info depth 10 multipv 1 score cp 20 pv e2e4 e7e5');
+            this.emit('bestmove e2e4');
+          });
+        } else if (msg.startsWith('go depth 16')) {
+          queueMicrotask(() => {
+            this.emit('info depth 16 multipv 1 score cp -35 pv e7e5 g1f3');
+            this.emit('bestmove e7e5');
+          });
+        } else if (msg === 'stop') {
+          setTimeout(() => this.emit('bestmove e7e5'), 5);
+        }
+      }
+      terminate() {}
+      emit(line: string) {
+        this.onmessage?.({ data: line } as MessageEvent);
+      }
+    }
+
+    vi.useRealTimers();
+    vi.stubGlobal('Worker', RescueWorker);
+
+    const analyzer = new StockfishAnalyzer({ poolSize: 1 });
+    const game = parsePgnToGame('1. e4 e5 *', 'pgn');
+    const results = await analyzer.analyzeGame(game, 16, () => {});
+
+    // Index 1 (after 1. e4) timed out in Pass 1 with 0 lines and was rescued at depth 16 in Pass 2
+    expect(results[1].lines.length).toBeGreaterThan(0);
+    expect(results[1].lines[0].depth).toBe(16);
+    expect(results[1].timedOut).toBeUndefined();
+    analyzer.dispose();
+  });
 });

@@ -8,16 +8,27 @@ const TABLEBASE_COOLDOWN_MS = 60_000;
 
 const tablebaseCache = new Map<string, PositionAnalysis | null>();
 let tablebaseCooldownUntil = 0;
+let consecutiveFailures = 0;
 
 export function clearTablebaseCache(): void {
   tablebaseCache.clear();
   tablebaseCooldownUntil = 0;
+  consecutiveFailures = 0;
 }
 
 export interface TablebaseMoveEntry {
   uci: string;
   san: string;
-  category: 'win' | 'loss' | 'draw' | 'cursed-win' | 'blessed-loss' | 'maybe-win' | 'maybe-loss' | 'unknown';
+  category:
+    | 'checkmate'
+    | 'win'
+    | 'loss'
+    | 'draw'
+    | 'cursed-win'
+    | 'blessed-loss'
+    | 'maybe-win'
+    | 'maybe-loss'
+    | 'unknown';
   dtm: number | null;
   dtz?: number | null;
 }
@@ -44,6 +55,9 @@ function categoryToWhiteScore(
   sideToMove: Side
 ): { scoreCp: number | null; scoreMate: number | null } {
   const sign = sideToMove === 'w' ? 1 : -1;
+  if (category === 'checkmate') {
+    return { scoreCp: null, scoreMate: -sign };
+  }
   if (category === 'win' || category === 'maybe-win') {
     if (dtm !== null && dtm !== 0) {
       const mateMoves = Math.max(1, Math.ceil(Math.abs(dtm) / 2));
@@ -52,7 +66,10 @@ function categoryToWhiteScore(
     return { scoreCp: sign * 1500, scoreMate: null };
   }
   if (category === 'loss' || category === 'maybe-loss') {
-    if (dtm !== null && dtm !== 0) {
+    if (dtm === 0) {
+      return { scoreCp: null, scoreMate: -sign };
+    }
+    if (dtm !== null) {
       const mateMoves = Math.max(1, Math.ceil(Math.abs(dtm) / 2));
       return { scoreCp: null, scoreMate: -sign * mateMoves };
     }
@@ -127,9 +144,11 @@ export async function queryLichessTablebase(fen: string): Promise<PositionAnalys
       { signal: controller.signal }
     );
     if (res.status === 429 || res.status >= 500) {
+      consecutiveFailures++;
       tablebaseCooldownUntil = Date.now() + TABLEBASE_COOLDOWN_MS;
       return null;
     }
+    consecutiveFailures = 0;
     if (!res.ok) {
       tablebaseCache.set(key, null);
       return null;
@@ -139,7 +158,10 @@ export async function queryLichessTablebase(fen: string): Promise<PositionAnalys
     tablebaseCache.set(key, parsed);
     return parsed;
   } catch {
-    tablebaseCooldownUntil = Date.now() + TABLEBASE_COOLDOWN_MS;
+    consecutiveFailures++;
+    if (consecutiveFailures >= 3) {
+      tablebaseCooldownUntil = Date.now() + TABLEBASE_COOLDOWN_MS;
+    }
     return null;
   } finally {
     clearTimeout(timer);

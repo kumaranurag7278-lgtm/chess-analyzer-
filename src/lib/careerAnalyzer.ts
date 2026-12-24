@@ -286,20 +286,46 @@ export async function analyzeGameForCareer(params: {
     };
   }
 
-  // Pass 1: Fast full-game scan (Depth 7, MultiPV 1 — super fast!)
+  // Pass 1: Fast full-game scan (Depth 7, MultiPV 1) across the parallel worker pool
   const totalFens = loaded.fens.length;
-  const evals: PositionAnalysis[] = [];
-  await engine.setMultiPv(1);
-  engine.resetCancelled();
+  const passWeight = mode === 'deep_hybrid' ? 0.68 : 1.0;
+  let evals: PositionAnalysis[];
 
-  for (let i = 0; i < totalFens; i++) {
-    if (engine.isCancelled()) {
+  const evaluateBatch = (
+    engine as StockfishAnalyzer & {
+      evaluateBatch?: StockfishAnalyzer['evaluateBatch'];
+    }
+  ).evaluateBatch;
+
+  try {
+    if (typeof evaluateBatch === 'function') {
+      evals = await engine.evaluateBatch(
+        loaded.fens,
+        7,
+        1,
+        3500,
+        (completed, total) => {
+          onStatus(`Pass 1 scan (${completed}/${total})`, (completed / total) * passWeight);
+        }
+      );
+    } else {
+      evals = [];
+      await engine.setMultiPv(1);
+      engine.resetCancelled();
+      for (let i = 0; i < totalFens; i++) {
+        if (engine.isCancelled()) {
+          throw new Error('Career review cancelled');
+        }
+        const ev = await engine.evaluatePosition(loaded.fens[i], 7, 1, 3500);
+        evals.push(ev);
+        onStatus(`Pass 1 scan (${i + 1}/${totalFens})`, ((i + 1) / totalFens) * passWeight);
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Analysis cancelled') {
       throw new Error('Career review cancelled');
     }
-    const ev = await engine.evaluatePosition(loaded.fens[i], 7, 1);
-    evals.push(ev);
-    const passWeight = mode === 'deep_hybrid' ? 0.68 : 1.0;
-    onStatus(`Pass 1 scan (${i + 1}/${totalFens})`, ((i + 1) / totalFens) * passWeight);
+    throw err;
   }
 
   // Build initial bundle to identify top critical user moments
@@ -327,20 +353,51 @@ export async function analyzeGameForCareer(params: {
 
     const toVerify = Array.from(posIndices).filter((idx) => idx >= 0 && idx < totalFens);
     if (toVerify.length > 0) {
-      await engine.setMultiPv(2);
-      for (let j = 0; j < toVerify.length; j++) {
-        if (engine.isCancelled()) {
-          throw new Error('Career review cancelled');
+      if (typeof evaluateBatch === 'function') {
+        const verifyFens = toVerify.map((idx) => loaded.fens[idx]);
+        try {
+          const verified = await engine.evaluateBatch(
+            verifyFens,
+            11,
+            2,
+            5000,
+            (completed, total) => {
+              onStatus(
+                `Deep verifying key moment (${completed}/${total})`,
+                0.68 + (completed / total) * 0.32
+              );
+            }
+          );
+          for (let j = 0; j < toVerify.length; j++) {
+            evals[toVerify[j]] = verified[j];
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message === 'Analysis cancelled') {
+            throw new Error('Career review cancelled');
+          }
+          throw err;
         }
-        const idx = toVerify[j];
-        onStatus(`Deep verifying key moment (${j + 1}/${toVerify.length})`, 0.68 + ((j + 1) / toVerify.length) * 0.32);
-        evals[idx] = await engine.evaluatePosition(loaded.fens[idx], 11, 2);
+      } else {
+        await engine.setMultiPv(2);
+        for (let j = 0; j < toVerify.length; j++) {
+          if (engine.isCancelled()) {
+            throw new Error('Career review cancelled');
+          }
+          const idx = toVerify[j];
+          onStatus(
+            `Deep verifying key moment (${j + 1}/${toVerify.length})`,
+            0.68 + ((j + 1) / toVerify.length) * 0.32
+          );
+          evals[idx] = await engine.evaluatePosition(loaded.fens[idx], 11, 2, 5000);
+        }
       }
       bundle = assembleBundle(remote.id, loaded, evals, mode, ratingAdjusted);
     }
   }
 
-  saveCareerCacheEntry(remote.id, mode, evals, bundle, ratingAdjusted);
+  if (!evals.some((ev) => ev?.timedOut)) {
+    saveCareerCacheEntry(remote.id, mode, evals, bundle, ratingAdjusted);
+  }
   onStatus('Done', 1);
 
   return {

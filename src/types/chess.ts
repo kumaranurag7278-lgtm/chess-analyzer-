@@ -31,6 +31,7 @@ export interface PositionAnalysis {
   winChanceWhite: number; // 0..100
   scoreCpWhite: number | null;
   scoreMateWhite: number | null;
+  timedOut?: boolean;
 }
 
 export interface TacticalFact {

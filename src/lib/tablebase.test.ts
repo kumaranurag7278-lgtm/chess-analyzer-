@@ -107,5 +107,40 @@ describe('tablebase', () => {
       // Second distinct position skipped immediately while circuit breaker is open
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
+
+    it('treats checkmate category and dtm 0 losses as immediate mate rather than draw', () => {
+      const fen = '6k1/5ppp/8/8/8/8/5R2/6K1 w - - 0 1';
+      const parsed = parseTablebaseResponse(fen, {
+        category: 'win',
+        dtm: 1,
+        moves: [{ uci: 'f2f8', san: 'Rf8#', category: 'checkmate', dtm: 0 }],
+      });
+      expect(parsed?.scoreMateWhite).toBe(1);
+      expect(parsed?.winChanceWhite).toBe(100);
+    });
+
+    it('does not trip global 60s cooldown on a single transient timeout', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            category: 'win',
+            dtm: 11,
+            moves: [{ uci: 'e2f2', san: 'Rf2', category: 'loss', dtm: -10 }],
+          }),
+        });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const fenA = '8/8/8/8/8/4K3/4R3/4k3 w - - 0 1';
+      const fenB = '8/8/8/8/8/4K3/3R4/4k3 w - - 0 1';
+
+      expect(await queryLichessTablebase(fenA)).toBeNull();
+      const second = await queryLichessTablebase(fenB);
+      expect(second?.bestMoveSan).toBe('Rf2');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
   });
 });

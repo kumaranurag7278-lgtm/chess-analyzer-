@@ -355,14 +355,21 @@ export function useGameAnalysis({
         }
       );
 
-      saveCachedGameEvals(game, settings.depth, evals);
+      const hasTimedOut = evals.some((ev) => ev?.timedOut);
+      if (!hasTimedOut) {
+        saveCachedGameEvals(game, settings.depth, evals);
+      }
       const finalAssembled = applyRawEvals(game, settings.depth, evals, settings.ratingAdjusted);
       onAnalysisReady(
         finalAssembled.analyzedMoves.length > 0
           ? finalAssembled.report?.turningPoints[0] ?? 1
           : null
       );
-      showToast('Game Review complete.');
+      showToast(
+        hasTimedOut
+          ? 'Game Review complete (some positions hit time limit).'
+          : 'Game Review complete.'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Analysis failed.';
       if (msg !== 'Analysis cancelled') {
