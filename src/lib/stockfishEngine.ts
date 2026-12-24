@@ -12,6 +12,11 @@ export interface AnalyzeGameOptions {
   ) => void;
 }
 
+export interface StockfishAnalyzerOptions {
+  /** Number of parallel Stockfish Web Workers for game analysis (defaults to 2-3 based on CPU cores). */
+  poolSize?: number;
+}
+
 interface RawPv {
   multipv: number;
   depth: number;
@@ -20,15 +25,21 @@ interface RawPv {
   pv: string[];
 }
 
+function getDefaultPoolSize(): number {
+  if (typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number') {
+    if (navigator.hardwareConcurrency >= 6) return 3;
+    if (navigator.hardwareConcurrency >= 2) return 2;
+  }
+  return 2;
+}
+
 /**
- * Clean Web Worker wrapper around Stockfish 19 lite-single WASM.
- * Evaluates positions sequentially with MultiPV = 2 and normalizes all scores to White's perspective.
+ * Single Stockfish 19 lite-single Web Worker slot handling UCI lifecycle and single-position evaluation.
  */
-export class StockfishAnalyzer {
+class StockfishWorkerSlot {
   private worker: Worker | null = null;
   private ready = false;
   private currentMultiPv: 1 | 2 | 3 = 2;
-  private cancelled = false;
   private currentListener: ((line: string) => void) | null = null;
   private activeSearchId = 0;
   private pendingStopPromise: Promise<void> | null = null;
@@ -66,6 +77,10 @@ export class StockfishAnalyzer {
 
       worker.postMessage('uci');
     });
+  }
+
+  newGame(): void {
+    this.worker?.postMessage('ucinewgame');
   }
 
   private syncReady(): Promise<void> {
@@ -111,16 +126,7 @@ export class StockfishAnalyzer {
     await this.syncReady();
   }
 
-  resetCancelled(): void {
-    this.cancelled = false;
-  }
-
-  isCancelled(): boolean {
-    return this.cancelled;
-  }
-
   cancel(): void {
-    this.cancelled = true;
     this.activeSearchId++;
     if (this.worker && !this.pendingStopPromise) {
       this.pendingStopPromise = new Promise<void>((resolve) => {
@@ -143,7 +149,6 @@ export class StockfishAnalyzer {
   }
 
   dispose(): void {
-    this.cancelled = true;
     this.activeSearchId++;
     this.currentListener = null;
     this.clearPendingStop();
@@ -154,9 +159,6 @@ export class StockfishAnalyzer {
     }
   }
 
-  /**
-   * Pick a move calibrated to `elo` (600..2800) without disturbing full-strength analysis state.
-   */
   async getBotMove(fen: string, elo: number): Promise<string | null> {
     await this.init();
     await this.waitForPendingStop();
@@ -209,7 +211,6 @@ export class StockfishAnalyzer {
       worker.postMessage(goCmd);
     });
 
-    // Restore full-strength settings for subsequent analysis
     worker.postMessage('setoption name UCI_LimitStrength value false');
     worker.postMessage('setoption name Skill Level value 20');
     await this.syncReady();
@@ -217,9 +218,6 @@ export class StockfishAnalyzer {
     return bestMove;
   }
 
-  /**
-   * Evaluate a single FEN position at the given depth (and optional MultiPV / timeout override).
-   */
   async evaluatePosition(
     fen: string,
     depth: number,
@@ -233,14 +231,11 @@ export class StockfishAnalyzer {
     }
     const worker = this.worker!;
     const chess = new Chess(fen);
-    const turn = chess.turn(); // 'w' or 'b'
+    const turn = chess.turn();
 
     // Handle terminal positions (checkmate / stalemate / draw) instantly without querying Stockfish
     if (chess.isGameOver()) {
-      let scoreCpWhite: number | null = 0;
-      let scoreMateWhite: number | null = null;
       if (chess.isCheckmate()) {
-        // White was checkmated if turn === 'w' (Black wins -> winWhite = 0), else White wins -> winWhite = 100
         const winWhite = turn === 'w' ? 0 : 100;
         return {
           fen,
@@ -258,8 +253,8 @@ export class StockfishAnalyzer {
         bestMoveUci: null,
         bestMoveSan: null,
         winChanceWhite: 50,
-        scoreCpWhite,
-        scoreMateWhite,
+        scoreCpWhite: 0,
+        scoreMateWhite: null,
       };
     }
 
@@ -278,7 +273,6 @@ export class StockfishAnalyzer {
       const timeout = setTimeout(() => {
         if (settled || searchId !== this.activeSearchId) return;
         settled = true;
-        // Wait for the stopped search's late 'bestmove' before any subsequent search begins
         this.pendingStopPromise = new Promise<void>((resolveStop) => {
           const stopTimeout = setTimeout(() => {
             this.clearPendingStop();
@@ -312,7 +306,6 @@ export class StockfishAnalyzer {
             const d = depthMatch ? parseInt(depthMatch[1], 10) : 0;
             const existing = pvMap.get(multipv);
             if (!existing || d >= existing.depth) {
-              // Convert engine side-to-move score to White's perspective
               const rawCp = cpMatch ? parseInt(cpMatch[1], 10) : null;
               const rawMate = mateMatch ? parseInt(mateMatch[1], 10) : null;
               const scoreCp = rawCp !== null ? (turn === 'w' ? rawCp : -rawCp) : null;
@@ -366,12 +359,117 @@ export class StockfishAnalyzer {
       scoreMateWhite: top ? top.scoreMate : null,
     };
   }
+}
+
+async function runParallelQueue(
+  slots: StockfishWorkerSlot[],
+  count: number,
+  isCancelled: () => boolean,
+  task: (slot: StockfishWorkerSlot, index: number) => Promise<void>
+): Promise<void> {
+  if (count <= 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.min(slots.length, count);
+  const runners = Array.from({ length: workerCount }, async (_, runnerIdx) => {
+    const slot = slots[runnerIdx];
+    while (!isCancelled()) {
+      const idx = nextIndex++;
+      if (idx >= count) return;
+      await task(slot, idx);
+    }
+  });
+  await Promise.all(runners);
+}
+
+/**
+ * Parallel Web Worker pool around Stockfish 19 lite-single WASM.
+ * Single-position calls run on the primary worker; full-game analysis fans out across 2-3 workers.
+ */
+export class StockfishAnalyzer {
+  private readonly poolSize: number;
+  private readonly primary = new StockfishWorkerSlot();
+  private extraSlots: StockfishWorkerSlot[] = [];
+  private cancelled = false;
+
+  constructor(options?: StockfishAnalyzerOptions) {
+    const requested = options?.poolSize ?? getDefaultPoolSize();
+    this.poolSize = Math.max(1, Math.min(4, Math.floor(requested)));
+  }
+
+  async init(): Promise<void> {
+    await this.primary.init();
+  }
+
+  private async ensurePool(): Promise<StockfishWorkerSlot[]> {
+    await this.primary.init();
+    if (this.poolSize <= 1) return [this.primary];
+
+    while (this.extraSlots.length < this.poolSize - 1) {
+      this.extraSlots.push(new StockfishWorkerSlot());
+    }
+
+    const readyExtras: StockfishWorkerSlot[] = [];
+    await Promise.all(
+      this.extraSlots.map(async (slot) => {
+        try {
+          await slot.init();
+          readyExtras.push(slot);
+        } catch {
+          // Gracefully degrade if an extra worker cannot spawn
+          slot.dispose();
+        }
+      })
+    );
+
+    return [this.primary, ...readyExtras];
+  }
+
+  async setMultiPv(count: 1 | 2 | 3): Promise<void> {
+    await this.primary.setMultiPv(count);
+  }
+
+  resetCancelled(): void {
+    this.cancelled = false;
+  }
+
+  isCancelled(): boolean {
+    return this.cancelled;
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    this.primary.cancel();
+    for (const slot of this.extraSlots) {
+      slot.cancel();
+    }
+  }
+
+  dispose(): void {
+    this.cancelled = true;
+    this.primary.dispose();
+    for (const slot of this.extraSlots) {
+      slot.dispose();
+    }
+    this.extraSlots = [];
+  }
+
+  async getBotMove(fen: string, elo: number): Promise<string | null> {
+    return this.primary.getBotMove(fen, elo);
+  }
+
+  async evaluatePosition(
+    fen: string,
+    depth: number,
+    multiPv: 1 | 2 | 3 = 2,
+    maxTimeMs = 25000
+  ): Promise<PositionAnalysis> {
+    return this.primary.evaluatePosition(fen, depth, multiPv, maxTimeMs);
+  }
 
   /**
-   * Two-pass progressive game analysis:
-   *  1. Forward quick scan (MultiPV = 1, depth <= 10) streaming live move-by-move results.
-   *  2. Targeted refinement at target depth with MultiPV = 2 only on near-best candidate moves
-   *     (needed for Great/Brilliant/alternate lines), skipping full depth on early book lines.
+   * Two-pass progressive game analysis using the parallel Stockfish worker pool:
+   *  1. Forward quick scan (MultiPV = 1, depth <= 10) across parallel workers.
+   *  2. Targeted refinement at target depth with MultiPV = 2 on critical/sharp positions.
    */
   async analyzeGame(
     game: LoadedGame,
@@ -380,10 +478,10 @@ export class StockfishAnalyzer {
     options?: AnalyzeGameOptions
   ): Promise<PositionAnalysis[]> {
     this.cancelled = false;
-    await this.init();
-
-    const worker = this.worker!;
-    worker.postMessage('ucinewgame');
+    const activeSlots = await this.ensurePool();
+    for (const slot of activeSlots) {
+      slot.newGame();
+    }
 
     const total = game.fens.length;
     const results: PositionAnalysis[] = new Array(total);
@@ -391,19 +489,23 @@ export class StockfishAnalyzer {
 
     const pass1Depth = depth <= 12 ? depth : 10;
     const pass1Weight = depth > 12 ? 40 : 80;
+    let pass1Completed = 0;
 
-    // Pass 1: Fast forward scan (MultiPV = 1) so moves stream into the UI immediately
-    for (let i = 0; i < total; i++) {
-      if (this.cancelled) {
-        throw new Error('Analysis cancelled');
-      }
+    // Pass 1: Parallel quick scan (MultiPV = 1)
+    await runParallelQueue(activeSlots, total, () => this.cancelled, async (slot, i) => {
       const d = bookMask?.[i] ? Math.min(pass1Depth, 10) : pass1Depth;
-      const ev = await this.evaluatePosition(game.fens[i], d, 1, 1500);
+      const ev = await slot.evaluatePosition(game.fens[i], d, 1, 1500);
+      if (this.cancelled) return;
       results[i] = ev;
-      const pct = Math.round(((i + 1) / total) * pass1Weight);
-      const label = `Quick scan (${Math.min(i + 1, game.moves.length)}/${game.moves.length})`;
+      pass1Completed++;
+      const pct = Math.round((pass1Completed / total) * pass1Weight);
+      const label = `Quick scan (${Math.min(pass1Completed, game.moves.length)}/${game.moves.length})`;
       onPositionUpdate?.([...results], { pct, label, pass: 'preview' });
       onProgress(Math.round((pct / 100) * total), total, ev);
+    });
+
+    if (this.cancelled) {
+      throw new Error('Analysis cancelled');
     }
 
     // Helper: skip forced 1-move positions and already-decided (>97% / <3%) non-mate positions
@@ -423,7 +525,6 @@ export class StockfishAnalyzer {
       return true;
     };
 
-    // Estimate per-move loss from Pass 1 and focus Pass 2 on critical/turning-point windows
     const multiPvMap = new Map<number, 1 | 2>();
     const markTarget = (idx: number, multiPv: 1 | 2) => {
       if (!canRefinePos(idx)) return;
@@ -453,7 +554,6 @@ export class StockfishAnalyzer {
       if (depth >= 20) {
         markTarget(i, estLoss <= 2.5 ? 2 : 1);
       } else if (depth > 12) {
-        // Standard (16): refine critical turning-point windows (before & after) + sharp near-best moves
         if (isCriticalSwing) {
           markTarget(i, 1);
           markTarget(i + 1, 1);
@@ -461,7 +561,6 @@ export class StockfishAnalyzer {
           markTarget(i, 2);
         }
       } else if (isSharpCandidate) {
-        // Fast (12): upgrade sharp/contested top moves to MultiPV = 2
         markTarget(i, 2);
       }
     }
@@ -470,22 +569,32 @@ export class StockfishAnalyzer {
       .sort((a, b) => a[0] - b[0])
       .map(([idx, multiPv]) => ({ idx, multiPv }));
 
-    // Pass 2: Refine selected critical positions with tighter movetime cap (1200ms at Depth 16)
+    // Pass 2: Parallel refinement on selected critical positions
     const refineTimeout = depth >= 20 ? 2400 : 1200;
-    for (let k = 0; k < refineTargets.length; k++) {
-      if (this.cancelled) {
-        throw new Error('Analysis cancelled');
+    let refineCompleted = 0;
+    await runParallelQueue(
+      activeSlots,
+      refineTargets.length,
+      () => this.cancelled,
+      async (slot, k) => {
+        const { idx, multiPv } = refineTargets[k];
+        const ev = await slot.evaluatePosition(game.fens[idx], depth, multiPv, refineTimeout);
+        if (this.cancelled) return;
+        results[idx] = ev;
+        refineCompleted++;
+        const pct = Math.min(
+          100,
+          pass1Weight +
+            Math.round((refineCompleted / Math.max(1, refineTargets.length)) * (100 - pass1Weight))
+        );
+        const label = `Depth ${depth} review (${refineCompleted}/${refineTargets.length})`;
+        onPositionUpdate?.([...results], { pct, label, pass: 'refining' });
+        onProgress(Math.round((pct / 100) * total), total, ev);
       }
-      const { idx, multiPv } = refineTargets[k];
-      const ev = await this.evaluatePosition(game.fens[idx], depth, multiPv, refineTimeout);
-      results[idx] = ev;
-      const pct = Math.min(
-        100,
-        pass1Weight + Math.round(((k + 1) / Math.max(1, refineTargets.length)) * (100 - pass1Weight))
-      );
-      const label = `Depth ${depth} review (${k + 1}/${refineTargets.length})`;
-      onPositionUpdate?.([...results], { pct, label, pass: 'refining' });
-      onProgress(Math.round((pct / 100) * total), total, ev);
+    );
+
+    if (this.cancelled) {
+      throw new Error('Analysis cancelled');
     }
 
     if (refineTargets.length === 0) {

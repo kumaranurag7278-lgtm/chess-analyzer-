@@ -187,4 +187,59 @@ describe('StockfishAnalyzer race condition', () => {
     expect(passes).not.toContain('refining');
     analyzer.dispose();
   });
+
+  it('fans out full-game analysis across a parallel worker pool and terminates all workers on dispose', async () => {
+    const terminated: number[] = [];
+    let nextWorkerId = 0;
+
+    class PoolWorker {
+      id = ++nextWorkerId;
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      searchCount = 0;
+
+      postMessage(msg: string) {
+        if (msg === 'uci') queueMicrotask(() => this.emit('uciok'));
+        else if (msg === 'isready') queueMicrotask(() => this.emit('readyok'));
+        else if (msg.startsWith('go depth')) {
+          this.searchCount++;
+          setTimeout(() => {
+            this.emit('info depth 10 multipv 1 score cp 20 pv e2e4 e7e5');
+            this.emit('bestmove e2e4');
+          }, 5);
+        }
+      }
+
+      terminate() {
+        terminated.push(this.id);
+      }
+
+      emit(line: string) {
+        this.onmessage?.({ data: line } as MessageEvent);
+      }
+    }
+
+    vi.useRealTimers();
+    const workers: PoolWorker[] = [];
+    vi.stubGlobal(
+      'Worker',
+      class extends PoolWorker {
+        constructor() {
+          super();
+          workers.push(this);
+        }
+      }
+    );
+
+    const analyzer = new StockfishAnalyzer({ poolSize: 3 });
+    const game = parsePgnToGame('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *', 'pgn'); // 7 FENs
+    const results = await analyzer.analyzeGame(game, 12, () => {});
+
+    expect(results).toHaveLength(7);
+    expect(workers).toHaveLength(3);
+    expect(workers.every((w) => w.searchCount > 0)).toBe(true);
+
+    analyzer.dispose();
+    expect(terminated).toHaveLength(3);
+  });
 });
