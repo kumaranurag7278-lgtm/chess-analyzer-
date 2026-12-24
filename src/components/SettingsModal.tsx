@@ -151,7 +151,7 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
             onChange={(e) => update('geminiApiKey', e.target.value)}
           />
           <span className="hint-text">
-            100% optional. Kairo already explains every move free offline using Stockfish + our
+            100% optional. ckiro already explains every move free offline using Stockfish + our
             tactical detector. Keys stay in your browser&apos;s localStorage—avoid saving on shared
             or public computers.
           </span>

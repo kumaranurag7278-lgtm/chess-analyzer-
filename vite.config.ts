@@ -16,8 +16,8 @@ export default defineConfig({
         'stockfish/stockfish-19-lite-single.wasm',
       ],
       manifest: {
-        name: 'Kairo — Chess Game Review',
-        short_name: 'Kairo',
+        name: 'ckiro — Chess Game Review',
+        short_name: 'ckiro',
         description:
           'Move-by-move Stockfish 19 chess game review and habit analysis in your browser.',
         theme_color: '#11100E',

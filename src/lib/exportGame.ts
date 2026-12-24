@@ -51,7 +51,7 @@ export function buildAnnotatedPgn(
 ): string {
   const headers: string[] = [
     `[Event "${game.meta.event || 'Casual Game'}"]`,
-    `[Site "Kairo"]`,
+    `[Site "ckiro"]`,
     `[Date "${game.meta.date || '????.??.??'}"]`,
     `[White "${game.meta.white}"]`,
     `[Black "${game.meta.black}"]`,
@@ -64,7 +64,7 @@ export function buildAnnotatedPgn(
     headers.push(`[Opening "${report.opening.name}"]`);
   }
   if (report) {
-    headers.push(`[Annotator "Kairo (White ${report.white.accuracy.toFixed(1)}%, Black ${report.black.accuracy.toFixed(1)}%)"]`);
+    headers.push(`[Annotator "ckiro (White ${report.white.accuracy.toFixed(1)}%, Black ${report.black.accuracy.toFixed(1)}%)"]`);
   }
 
   const tokens: string[] = [];
@@ -125,7 +125,7 @@ export function downloadAnnotatedPgn(
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
     .toLowerCase();
   a.href = url;
-  a.download = `${safeName}-kairo.pgn`;
+  a.download = `${safeName}-ckiro.pgn`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -170,7 +170,7 @@ export function renderSummaryCardCanvas(
   // Header
   ctx.fillStyle = '#E7EAEF';
   ctx.font = '600 30px "Instrument Sans", system-ui, sans-serif';
-  ctx.fillText('Kairo', 48, 64);
+  ctx.fillText('ckiro', 48, 64);
 
   ctx.fillStyle = '#8C97A6';
   ctx.font = '500 18px "Instrument Sans", system-ui, sans-serif';
@@ -290,7 +290,7 @@ export function renderSummaryCardCanvas(
   } else {
     ctx.fillStyle = '#E7EAEF';
     ctx.font = '500 18px "Instrument Sans", system-ui, sans-serif';
-    ctx.fillText('Clean game reviewed with Kairo', 72, 534);
+    ctx.fillText('Clean game reviewed with ckiro', 72, 534);
   }
 
   return canvas;
@@ -308,7 +308,7 @@ export function downloadSummaryCardPng(
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
     .toLowerCase();
   a.href = url;
-  a.download = `${safeName}-kairo-summary.png`;
+  a.download = `${safeName}-ckiro-summary.png`;
   document.body.appendChild(a);
   a.click();
   a.remove();

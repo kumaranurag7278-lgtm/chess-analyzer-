@@ -288,35 +288,17 @@ export default function QueenViewer() {
       tops.knight.add(ear);
     });
 
-    // Queen: flared coronet + 8 orbiting crown points + top finial orb so rotation is unmistakable
+    // Queen: sleek minimalist flared coronet + flat cylindrical cap (no spiky orbs)
     addTopMesh(
       tops.queen,
-      new THREE.CylinderGeometry(PR.queen.R1 * 1.5, PR.queen.R1 * 1.05, 0.16, 64),
-      0.07
+      new THREE.CylinderGeometry(PR.queen.R1 * 1.48, PR.queen.R1 * 1.04, 0.16, 64),
+      0.08
     );
     addTopMesh(
       tops.queen,
-      new THREE.CylinderGeometry(PR.queen.R1 * 0.8, PR.queen.R1 * 0.8, 0.12, 48),
-      0.22
+      new THREE.CylinderGeometry(PR.queen.R1 * 0.78, PR.queen.R1 * 0.78, 0.12, 48),
+      0.21
     );
-    const crownPointGeo = new THREE.SphereGeometry(0.07, 16, 12);
-    const crownFinialGeo = new THREE.SphereGeometry(0.11, 20, 16);
-    disposableGeometries.push(crownPointGeo, crownFinialGeo);
-    for (let i = 0; i < 8; i++) {
-      const angle = (i / 8) * Math.PI * 2;
-      const orb = new THREE.Mesh(crownPointGeo, mat);
-      orb.position.set(
-        Math.cos(angle) * (PR.queen.R1 * 1.24),
-        0.19,
-        Math.sin(angle) * (PR.queen.R1 * 1.24)
-      );
-      orb.castShadow = true;
-      tops.queen.add(orb);
-    }
-    const queenFinial = new THREE.Mesh(crownFinialGeo, mat);
-    queenFinial.position.set(0, 0.35, 0);
-    queenFinial.castShadow = true;
-    tops.queen.add(queenFinial);
 
     ORDER.forEach((kind) => piece.add(tops[kind]));
 

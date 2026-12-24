@@ -23,10 +23,10 @@ export function TopBar({
         type="button"
         className="logo logo-btn"
         onClick={onGoHome}
-        aria-label="Kairo home"
+        aria-label="ckiro home"
       >
         <i aria-hidden="true">♞</i>
-        <span>Kairo</span>
+        <span>ckiro</span>
       </button>
 
       <button type="button" className="nav-btn" onClick={onOpenImport}>

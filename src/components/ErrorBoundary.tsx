@@ -24,7 +24,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('Kairo runtime error:', error, info);
+    console.error('ckiro runtime error:', error, info);
   }
 
   render() {

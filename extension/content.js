@@ -95,7 +95,7 @@ function ensureButton() {
   btn.id = BTN_ID;
   btn.type = 'button';
   btn.className = 'kairo-ext-btn kairo-ext-floating';
-  btn.textContent = 'Review in Kairo';
+  btn.textContent = 'Review in ckiro';
   btn.addEventListener('click', () => {
     void openInKairo();
   });

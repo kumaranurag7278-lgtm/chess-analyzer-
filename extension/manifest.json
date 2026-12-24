@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "Kairo — 1-Click Chess Review",
+  "name": "ckiro — 1-Click Chess Review",
   "version": "1.0.0",
-  "description": "Adds a Review in Kairo button on Chess.com and Lichess game pages.",
+  "description": "Adds a Review in ckiro button on Chess.com and Lichess game pages.",
   "permissions": ["storage"],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Kairo"
+    "default_title": "ckiro"
   },
   "icons": {
     "16": "icons/icon-16.png",

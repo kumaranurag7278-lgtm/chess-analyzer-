@@ -1,6 +1,6 @@
-# Kairo
+# ckiro
 
-Kairo is a free, client-side chess game analyzer and tactical coach built with React, TypeScript, Vite, `chessground`, `chess.js`, and Stockfish 19 WASM. Every game runs directly in your browser with move-by-move win probability grading, PV-grounded plain-English coaching, and multi-game habit analysis across Chess.com and Lichess accounts.
+ckiro is a free, client-side chess game analyzer and tactical coach built with React, TypeScript, Vite, `chessground`, `chess.js`, and Stockfish 19 WASM. Every game runs directly in your browser with move-by-move win probability grading, PV-grounded plain-English coaching, and multi-game habit analysis across Chess.com and Lichess accounts.
 
 ## Screenshots
 
@@ -100,7 +100,7 @@ Pushing to `main` triggers [`.github/workflows/deploy.yml`](.github/workflows/de
 
 ### Browser Extension
 
-The `extension/` folder adds a **Review in Kairo** button on Chess.com and Lichess game pages:
+The `extension/` folder adds a **Review in ckiro** button on Chess.com and Lichess game pages:
 
 - Edit `DEFAULT_KAIRO_URL` at the top of [`extension/content.js`](extension/content.js) and [`extension/popup.js`](extension/popup.js) to point to your deployed URL (or override it at runtime from the extension popup).
 - For Developer Mode **OFF**, install [Tampermonkey](https://www.tampermonkey.net/) / Violentmonkey and load [`extension/kairo.user.js`](extension/kairo.user.js), or publish `extension/` to the Chrome Web Store.
