@@ -52,7 +52,7 @@ describe('UI component SSR smoke tests', () => {
         onLoadGame={() => {}}
       />
     );
-    expect(html).toContain('Find out why you lose games');
+    expect(html).toContain('See the moments that decide games');
     expect(html).toContain('Review this game');
     expect(html).toContain('Try a sample game');
     expect(html).toContain('mini-board');

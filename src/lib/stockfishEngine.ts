@@ -3,6 +3,7 @@ import type { EngineLine, LoadedGame, PositionAnalysis } from '../types/chess';
 import { scoreToWhiteWinChance, winChanceForSide } from './evalMath';
 import { uciLineToSan } from './tactics';
 import { countPiecesOnBoard, queryLichessTablebase } from './tablebase';
+import { queryLichessCloudEval } from './cloudEval';
 
 export interface AnalyzeGameOptions {
   bookMask?: boolean[];
@@ -25,12 +26,41 @@ interface RawPv {
   pv: string[];
 }
 
-function getDefaultPoolSize(): number {
-  if (typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number') {
-    if (navigator.hardwareConcurrency >= 6) return 3;
-    if (navigator.hardwareConcurrency >= 2) return 2;
+export function isMultiThreadedSupported(): boolean {
+  return (
+    typeof globalThis !== 'undefined' &&
+    (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true &&
+    typeof SharedArrayBuffer !== 'undefined'
+  );
+}
+
+export function getStockfishWorkerConfig(): {
+  scriptPath: string;
+  threads: number;
+  defaultPoolSize: number;
+} {
+  const multiThreaded = isMultiThreadedSupported();
+  const cores =
+    typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
+      ? navigator.hardwareConcurrency
+      : 4;
+  if (multiThreaded) {
+    const threads = Math.min(4, Math.max(2, Math.floor(cores / 2)));
+    return {
+      scriptPath: `${import.meta.env.BASE_URL}stockfish/stockfish-19-lite.js`,
+      threads,
+      defaultPoolSize: cores >= 6 ? 2 : 1,
+    };
   }
-  return 2;
+  return {
+    scriptPath: `${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`,
+    threads: 1,
+    defaultPoolSize: cores >= 6 ? 3 : 2,
+  };
+}
+
+function getDefaultPoolSize(): number {
+  return getStockfishWorkerConfig().defaultPoolSize;
 }
 
 /**
@@ -64,7 +94,8 @@ class StockfishWorkerSlot {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = new Promise<void>((resolve, reject) => {
-      const worker = new Worker(`${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`);
+      const { scriptPath, threads } = getStockfishWorkerConfig();
+      const worker = new Worker(scriptPath);
       this.worker = worker;
 
       const cleanupOnFail = () => {
@@ -84,6 +115,9 @@ class StockfishWorkerSlot {
       worker.onmessage = (e: MessageEvent) => {
         const line = typeof e.data === 'string' ? e.data : String(e.data ?? '');
         if (line === 'uciok') {
+          if (threads > 1) {
+            worker.postMessage(`setoption name Threads value ${threads}`);
+          }
           worker.postMessage('setoption name MultiPV value 2');
           worker.postMessage('setoption name Hash value 32');
           this.currentMultiPv = 2;
@@ -599,11 +633,18 @@ export class StockfishAnalyzer {
     const pass1Weight = depth > 12 ? 40 : 80;
     let pass1Completed = 0;
 
-    // Pass 1: Parallel quick scan (MultiPV = 1)
+    // Pass 1: Parallel quick scan (Lichess Cloud Eval for opening/common plies, then MultiPV = 1)
     await runParallelQueue(activeSlots, total, () => this.cancelled, async (slot, i) => {
-      const d = bookMask?.[i] ? Math.min(pass1Depth, 10) : pass1Depth;
       try {
-        const ev = await slot.evaluatePosition(game.fens[i], d, 1, 2000);
+        let ev: PositionAnalysis | null = null;
+        if (i <= 20 || bookMask?.[i]) {
+          ev = await queryLichessCloudEval(game.fens[i], 2);
+        }
+        if (this.cancelled) return;
+        if (!ev) {
+          const d = bookMask?.[i] ? Math.min(pass1Depth, 10) : pass1Depth;
+          ev = await slot.evaluatePosition(game.fens[i], d, 1, 2000);
+        }
         if (this.cancelled) return;
         results[i] = ev;
         pass1Completed++;
@@ -635,6 +676,12 @@ export class StockfishAnalyzer {
         return false;
       }
       if (ev.timedOut || ev.lines.length === 0) return true;
+      if (
+        ev.lines[0].depth >= depth &&
+        (ev.lines.length >= 2 || ev.scoreMateWhite !== null)
+      ) {
+        return false;
+      }
       if (ev.scoreMateWhite === null && (ev.winChanceWhite >= 97 || ev.winChanceWhite <= 3)) {
         return false;
       }

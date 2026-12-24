@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { StockfishAnalyzer } from './stockfishEngine';
+import { getStockfishWorkerConfig, StockfishAnalyzer } from './stockfishEngine';
+import { clearCloudEvalCache } from './cloudEval';
 import { parsePgnToGame } from './importers';
 
 class FakeWorker {
@@ -47,6 +48,11 @@ describe('StockfishAnalyzer race condition', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal('Worker', FakeWorker);
+    clearCloudEvalCache();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: false, status: 404 })
+    );
   });
 
   afterEach(() => {
@@ -401,5 +407,81 @@ describe('StockfishAnalyzer race condition', () => {
     expect(res.bestMoveUci).toBe('e2e4');
     expect(res.scoreCpWhite).toBe(45);
     analyzer.dispose();
+  });
+
+  it('skips Stockfish search for positions answered by Lichess Cloud Eval', async () => {
+    clearCloudEvalCache();
+    vi.useRealTimers();
+
+    const searchCommands: string[] = [];
+    class CloudTestWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      postMessage(msg: string) {
+        if (msg === 'uci') queueMicrotask(() => this.emit('uciok'));
+        else if (msg === 'isready') queueMicrotask(() => this.emit('readyok'));
+        else if (msg.startsWith('go depth')) {
+          searchCommands.push(msg);
+          queueMicrotask(() => {
+            this.emit('info depth 10 multipv 1 score cp 15 pv e7e5 g1f3');
+            this.emit('bestmove e7e5');
+          });
+        }
+      }
+      terminate() {}
+      emit(line: string) {
+        this.onmessage?.({ data: line } as MessageEvent);
+      }
+    }
+
+    vi.stubGlobal('Worker', CloudTestWorker);
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      const isAfterE4 = url.includes('4P3');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          fen: '',
+          knodes: 10000,
+          depth: 40,
+          pvs: isAfterE4
+            ? [
+                { moves: 'e7e5 g1f3', cp: 24 },
+                { moves: 'c7c5 g1f3', cp: 28 },
+              ]
+            : [
+                { moves: 'e2e4 e7e5', cp: 24 },
+                { moves: 'd2d4 d7d5', cp: 20 },
+              ],
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const game = parsePgnToGame('1. e4 *');
+    const analyzer = new StockfishAnalyzer({ poolSize: 1 });
+    const evals = await analyzer.analyzeGame(game, 16, () => {});
+
+    expect(evals).toHaveLength(2);
+    expect(evals[0].lines[0].depth).toBe(40);
+    expect(evals[0].bestMoveUci).toBe('e2e4');
+    // Both positions resolved via cloud eval -> Stockfish did 0 searches
+    expect(searchCommands).toHaveLength(0);
+    analyzer.dispose();
+  });
+
+  it('selects multi-threaded Stockfish when crossOriginIsolated and SharedArrayBuffer are available', () => {
+    const singleConfig = getStockfishWorkerConfig();
+    expect(singleConfig.scriptPath).toContain('stockfish-19-lite-single.js');
+    expect(singleConfig.threads).toBe(1);
+
+    vi.stubGlobal('crossOriginIsolated', true);
+    if (typeof SharedArrayBuffer === 'undefined') {
+      vi.stubGlobal('SharedArrayBuffer', ArrayBuffer);
+    }
+
+    const mtConfig = getStockfishWorkerConfig();
+    expect(mtConfig.scriptPath).toContain('stockfish-19-lite.js');
+    expect(mtConfig.threads).toBeGreaterThanOrEqual(2);
   });
 });

@@ -3074,31 +3074,83 @@ dialog::backdrop {
 
 .hero-queen {
   width: 100%;
-  aspect-ratio: 1 / 1;
-  max-height: 520px;
   display: flex;
   align-items: center;
   justify-content: center;
   background: transparent;
 }
 
-.queen-stage {
+.queen-promo-wrap {
+  width: min(500px, 100%);
+  display: flex;
+  flex-direction: column;
+}
+
+.queen-headline {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-2);
+  text-align: center;
+  margin-bottom: 4px;
+}
+
+.queen-canvas-host {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  position: relative;
+}
+
+.queen-canvas-host canvas {
   width: 100%;
   height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: pan-y;
+  border-radius: var(--r-panel);
+}
+
+.queen-canvas-host canvas:active {
+  cursor: grabbing;
+}
+
+.queen-hud {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.queen-hud-text strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 20px;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.queen-hud-text span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.queen-stage {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 460px;
   display: grid;
   place-items: center;
-  cursor: grab;
   user-select: none;
   background: transparent;
 }
 
-.queen-stage:active {
-  cursor: grabbing;
-}
-
 .queen-fallback-svg {
-  width: min(260px, 68%);
+  width: min(240px, 64%);
   height: auto;
+  color: var(--text);
 }
 
 .see-review {
@@ -3275,9 +3327,12 @@ dialog::backdrop {
   }
 
   .hero-queen {
-    height: 280px;
-    max-height: 280px;
+    max-height: none;
+  }
+
+  .queen-canvas-host {
     aspect-ratio: auto;
+    height: 280px;
   }
 
   .see-review {

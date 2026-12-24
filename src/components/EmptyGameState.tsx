@@ -113,7 +113,7 @@ export function EmptyGameState({
       <main className="landing-main">
         <section className="hero">
           <div>
-            <h1>Find out why you lose games</h1>
+            <h1>See the moments that decide games</h1>
             <p className="lede">
               Paste a game and get a move-by-move review from Stockfish, running in your browser.
             </p>
@@ -211,23 +211,29 @@ export function EmptyGameState({
           <div className="hero-queen">
             <ErrorBoundary
               fallback={
-                <div
-                  className="queen-stage"
-                  role="img"
-                  aria-label="Interactive 3D chess queen. Drag to rotate"
-                >
-                  <QueenFallbackSvg className="queen-fallback-svg" />
+                <div className="queen-promo-wrap">
+                  <div className="queen-headline">Every queen started as a pawn.</div>
+                  <div
+                    className="queen-stage"
+                    role="img"
+                    aria-label="Chess pawn"
+                  >
+                    <QueenFallbackSvg className="queen-fallback-svg" />
+                  </div>
                 </div>
               }
             >
               <Suspense
                 fallback={
-                  <div
-                    className="queen-stage"
-                    role="img"
-                    aria-label="Interactive 3D chess queen. Drag to rotate"
-                  >
-                    <QueenFallbackSvg className="queen-fallback-svg" />
+                  <div className="queen-promo-wrap">
+                    <div className="queen-headline">Every queen started as a pawn.</div>
+                    <div
+                      className="queen-stage"
+                      role="img"
+                      aria-label="Loading interactive 3D chess pawn"
+                    >
+                      <QueenFallbackSvg className="queen-fallback-svg" />
+                    </div>
                   </div>
                 }
               >
