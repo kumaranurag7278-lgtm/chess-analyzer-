@@ -50,6 +50,28 @@ export default function App() {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem('kairo-theme');
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 'dark';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('kairo-theme', theme);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
   const [accountOpen, setAccountOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -359,9 +381,15 @@ export default function App() {
     <div className="app-shell">
       <TopBar
         view={view}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
         onToggleCareer={() => setView((v) => (v === 'board' ? 'career' : 'board'))}
         onOpenImport={() => importer.openImportModal(Boolean(account))}
         onOpenSettings={() => setSettingsOpen(true)}
+        onGoHome={() => {
+          setView('board');
+          setHasLoadedGame(false);
+        }}
       />
 
       {view === 'reel' && importer.careerReport ? (

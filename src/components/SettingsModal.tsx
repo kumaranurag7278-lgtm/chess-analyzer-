@@ -86,7 +86,7 @@ export function SettingsModal({ open, onClose, settings, onChange }: SettingsMod
             value={settings.boardTheme}
             onChange={(e) => update('boardTheme', e.target.value as BoardTheme)}
           >
-            <option value="slate">Slate (Default)</option>
+            <option value="slate">Stone (Default)</option>
             <option value="green">Classic Green</option>
             <option value="wood">Warm Wood</option>
           </select>

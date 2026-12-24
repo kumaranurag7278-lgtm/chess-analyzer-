@@ -6,6 +6,7 @@ import { loadDemoCareerReview } from '../data/demoReview';
 import { MoveBadge } from './MoveBadge';
 import { ErrorBoundary } from './ErrorBoundary';
 import { EmptyGameState } from './EmptyGameState';
+import { TopBar } from './TopBar';
 import { ReportPanel } from './ReportPanel';
 import { CoachPanel } from './CoachPanel';
 import { AnalysisSidebar } from './AnalysisSidebar';
@@ -29,7 +30,7 @@ describe('UI component SSR smoke tests', () => {
     expect(okHtml).toContain('Healthy child');
   });
 
-  it('renders EmptyGameState with honest public handle wording', () => {
+  it('renders EmptyGameState with the redesigned hero, real MiniBoard/MoveBadge/EvalGraph preview, and footer link', () => {
     const html = renderToStaticMarkup(
       <EmptyGameState
         account={null}
@@ -42,8 +43,25 @@ describe('UI component SSR smoke tests', () => {
         onLoadGame={() => {}}
       />
     );
-    expect(html).toContain('Connect your public chess handle');
-    expect(html).toContain('no password or login required');
+    expect(html).toContain('Find out why you lose games');
+    expect(html).toContain('Review this game');
+    expect(html).toContain('Try a sample game');
+    expect(html).toContain('mini-board');
+    expect(html).toContain('eval-graph-svg');
+    expect(html).toContain('move-class-badge');
+    expect(html).toContain('Add the one-click browser button');
+
+    const topHtml = renderToStaticMarkup(
+      <TopBar
+        view="board"
+        theme="dark"
+        onToggleTheme={() => {}}
+        onToggleCareer={() => {}}
+        onOpenImport={() => {}}
+        onOpenSettings={() => {}}
+      />
+    );
+    expect(topHtml).toContain('Switch to light mode');
 
     const connectedHtml = renderToStaticMarkup(
       <EmptyGameState
@@ -63,8 +81,8 @@ describe('UI component SSR smoke tests', () => {
         onLoadGame={() => {}}
       />
     );
-    expect(connectedHtml).toContain('Connected as Alex');
-    expect(connectedHtml).toContain('Public handle (no password)');
+    expect(connectedHtml).toContain('Saved handle:');
+    expect(connectedHtml).toContain('Alex');
   });
 
   it('renders ReportPanel with all 10 classification rows on a demo bundle', async () => {

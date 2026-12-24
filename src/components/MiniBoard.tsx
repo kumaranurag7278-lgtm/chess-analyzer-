@@ -1,7 +1,21 @@
-import { createElement, useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 import { Chess } from 'chess.js';
 import type { MoveClass, Side } from '../types/chess';
-import { CLASS_META } from '../lib/evalMath';
+import { MoveBadge } from './MoveBadge';
+import 'chessground/assets/chessground.cburnett.css';
+
+function MiniPiece({ pieceClass }: { pieceClass: string }) {
+  const slotRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    const el = slotRef.current;
+    if (!el) return;
+    el.textContent = '';
+    const pieceEl = document.createElement('piece');
+    pieceEl.className = pieceClass;
+    el.appendChild(pieceEl);
+  }, [pieceClass]);
+  return <span ref={slotRef} className="mini-piece-slot" aria-hidden="true" />;
+}
 
 interface MiniBoardProps {
   fen: string;
@@ -10,7 +24,7 @@ interface MiniBoardProps {
   bestMoveUci?: string | null;
   refutationUci?: string | null;
   classification?: MoveClass;
-  size?: number;
+  size?: number | string;
   onClick?: () => void;
   title?: string;
 }
@@ -123,13 +137,17 @@ export function MiniBoard({
   }
 
   const badgePos = lastMove ? sqToTopRight(lastMove[1], orientation) : null;
-  const badgeMeta = classification ? CLASS_META[classification] : null;
+  const badgeSize = typeof size === 'number' ? Math.max(16, Math.round(size * 0.13)) : 22;
   const markerPrefix = useId();
 
   return (
     <div
       className={`cg-wrap mini-board ${onClick ? 'clickable' : ''}`}
-      style={{ width: size, height: size }}
+      style={
+        typeof size === 'number'
+          ? { width: size, height: size }
+          : { width: size, aspectRatio: '1 / 1' }
+      }
       onClick={onClick}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
@@ -152,7 +170,7 @@ export function MiniBoard({
             className={`mini-sq ${s.isLight ? 'light' : 'dark'}`}
           >
             {s.isLast && <div className="mini-tint" style={{ backgroundColor: tintColor }} />}
-            {s.pieceClass && createElement('piece', { className: s.pieceClass })}
+            {s.pieceClass && <MiniPiece pieceClass={s.pieceClass} />}
           </div>
         ))}
       </div>
@@ -198,16 +216,15 @@ export function MiniBoard({
         </svg>
       )}
 
-      {badgePos && badgeMeta && (
+      {badgePos && classification && (
         <div
-          className="mini-badge"
+          className="mini-badge-wrap"
           style={{
             left: badgePos.left,
             top: badgePos.top,
-            backgroundColor: badgeMeta.color,
           }}
         >
-          {badgeMeta.symbol === '·' ? '✓' : badgeMeta.symbol}
+          <MoveBadge classification={classification} size={badgeSize} />
         </div>
       )}
     </div>

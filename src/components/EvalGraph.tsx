@@ -93,19 +93,19 @@ export function EvalGraph({
               role="img"
               aria-label="Evaluation win probability chart"
             >
-              <rect x="0" y="0" width={width} height={height} fill="#1C232D" rx="4" />
-              <path d={areaPath} fill="#E7EAEF" fillOpacity="0.88" />
+              <rect x="0" y="0" width={width} height={height} fill="var(--bg)" rx="4" />
+              <path d={areaPath} fill="var(--text)" fillOpacity="0.14" />
               {/* Marked 50% equality reference line */}
               <line
                 x1="0"
                 y1={height / 2}
                 x2={width}
                 y2={height / 2}
-                stroke="#64748B"
+                stroke="var(--line-strong)"
                 strokeWidth="1.4"
-                strokeDasharray="5 4"
+                strokeDasharray="4 4"
               />
-              <path d={linePath} fill="none" stroke="#81b64c" strokeWidth="1.8" />
+              <path d={linePath} fill="none" stroke="var(--brand)" strokeWidth="2" />
 
               {/* Current ply indicator */}
               {currentPoint && (
@@ -114,7 +114,7 @@ export function EvalGraph({
                   y1="0"
                   x2={currentPoint.x}
                   y2={height}
-                  stroke="#1BACA6"
+                  stroke="var(--c-brilliant)"
                   strokeWidth="1.6"
                 />
               )}
