@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { AnalyzedGameBundle, LoadedGame, Side } from './types/chess';
 import { SAMPLE_GAMES } from './data/sampleGames';
@@ -9,16 +9,34 @@ import { useSettings } from './hooks/useSettings';
 import { useGameAnalysis } from './hooks/useGameAnalysis';
 import { useImport } from './hooks/useImport';
 import { TopBar } from './components/TopBar';
-import { ChessBoardView } from './components/ChessBoardView';
-import { AnalysisSidebar, type PanelTab } from './components/AnalysisSidebar';
-import { MoveList } from './components/MoveList';
+import type { PanelTab } from './components/AnalysisSidebar';
 import { EvalGraph } from './components/EvalGraph';
 import { EmptyGameState } from './components/EmptyGameState';
-import { ImportModal } from './components/ImportModal';
-import { SettingsModal } from './components/SettingsModal';
-import { PlayerReviewView } from './components/PlayerReviewView';
-import { WalkthroughReel } from './components/WalkthroughReel';
-import { AccountModal } from './components/AccountModal';
+
+const ChessBoardView = lazy(() =>
+  import('./components/ChessBoardView').then((m) => ({ default: m.ChessBoardView }))
+);
+const AnalysisSidebar = lazy(() =>
+  import('./components/AnalysisSidebar').then((m) => ({ default: m.AnalysisSidebar }))
+);
+const MoveList = lazy(() =>
+  import('./components/MoveList').then((m) => ({ default: m.MoveList }))
+);
+const ImportModal = lazy(() =>
+  import('./components/ImportModal').then((m) => ({ default: m.ImportModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const PlayerReviewView = lazy(() =>
+  import('./components/PlayerReviewView').then((m) => ({ default: m.PlayerReviewView }))
+);
+const WalkthroughReel = lazy(() =>
+  import('./components/WalkthroughReel').then((m) => ({ default: m.WalkthroughReel }))
+);
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({ default: m.AccountModal }))
+);
 import {
   buildShareGameUrl,
   clearPersistedSession,
@@ -441,20 +459,35 @@ export default function App() {
       />
 
       {view === 'reel' && importer.careerReport ? (
-        <WalkthroughReel
-          report={importer.careerReport}
-          boardTheme={settings.boardTheme}
-          showEvalBar={settings.showEvalBar}
-          onExit={() => setView('career')}
-          onOpenFullGame={(bundle, ply, userSide) =>
-            handleOpenBundleAtPly(bundle, ply, userSide, false)
+        <Suspense
+          fallback={
+            <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--text-2)' }}>
+              Loading walkthrough…
+            </div>
           }
-          onRetryClip={(bundle, ply, userSide) =>
-            handleOpenBundleAtPly(bundle, ply, userSide, true)
-          }
-        />
+        >
+          <WalkthroughReel
+            report={importer.careerReport}
+            boardTheme={settings.boardTheme}
+            showEvalBar={settings.showEvalBar}
+            onExit={() => setView('career')}
+            onOpenFullGame={(bundle, ply, userSide) =>
+              handleOpenBundleAtPly(bundle, ply, userSide, false)
+            }
+            onRetryClip={(bundle, ply, userSide) =>
+              handleOpenBundleAtPly(bundle, ply, userSide, true)
+            }
+          />
+        </Suspense>
       ) : view === 'career' ? (
-        <PlayerReviewView
+        <Suspense
+          fallback={
+            <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--text-2)' }}>
+              Loading Player Review…
+            </div>
+          }
+        >
+          <PlayerReviewView
           key={`${account?.platform ?? lastPlayer.platform}-${account?.username ?? lastPlayer.username}`}
           report={importer.careerReport}
           isScanning={importer.careerScanning}
@@ -482,6 +515,7 @@ export default function App() {
           onStartReel={() => setView('reel')}
           onGenerateAiSummary={importer.generateCareerAiSummary}
         />
+        </Suspense>
       ) : !hasLoadedGame ? (
         <EmptyGameState
           account={account}
@@ -502,16 +536,23 @@ export default function App() {
           onLoadGame={(parsed) => handleLoadGame(parsed, 'w')}
         />
       ) : (
-        <main
-          className={[
-            'workspace',
-            focusMode ? 'focus-mode' : '',
-            leftCollapsed ? 'left-collapsed' : '',
-            rightCollapsed ? 'right-collapsed' : '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
+        <Suspense
+          fallback={
+            <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--text-2)' }}>
+              Loading workspace…
+            </div>
+          }
         >
+          <main
+            className={[
+              'workspace',
+              focusMode ? 'focus-mode' : '',
+              leftCollapsed ? 'left-collapsed' : '',
+              rightCollapsed ? 'right-collapsed' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
           {!focusMode && (
             <aside
               className={`scoresheet-panel ${leftCollapsed ? 'collapsed' : ''}`}
@@ -784,40 +825,53 @@ export default function App() {
             />
           )}
         </main>
+        </Suspense>
       )}
 
-      <AccountModal
-        key={`acct-${account?.platform ?? 'none'}-${account?.username ?? ''}-${accountOpen}`}
-        open={accountOpen}
-        account={account}
-        onClose={() => setAccountOpen(false)}
-        onConnect={connectAccount}
-        onSignOut={signOutAccount}
-        onOpenMyGames={() => importer.openImportModal(true)}
-        onStartMyReview={(acct) => {
-          setView('career');
-          void importer.startCareerScan({
-            platform: acct.platform,
-            username: acct.username,
-            count: 10,
-            mode: 'deep_hybrid',
-          });
-        }}
-      />
-      <ImportModal
-        key={`imp-${account?.platform ?? 'none'}-${account?.username ?? ''}-${importer.importAutoFetch}-${importer.importOpen}`}
-        open={importer.importOpen}
-        account={account}
-        autoFetchAccount={importer.importAutoFetch}
-        onClose={importer.closeImportModal}
-        onLoadGame={handleLoadGame}
-      />
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        settings={settings}
-        onChange={setSettings}
-      />
+      {accountOpen && (
+        <Suspense fallback={null}>
+          <AccountModal
+            key={`acct-${account?.platform ?? 'none'}-${account?.username ?? ''}-${accountOpen}`}
+            open={accountOpen}
+            account={account}
+            onClose={() => setAccountOpen(false)}
+            onConnect={connectAccount}
+            onSignOut={signOutAccount}
+            onOpenMyGames={() => importer.openImportModal(true)}
+            onStartMyReview={(acct) => {
+              setView('career');
+              void importer.startCareerScan({
+                platform: acct.platform,
+                username: acct.username,
+                count: 10,
+                mode: 'deep_hybrid',
+              });
+            }}
+          />
+        </Suspense>
+      )}
+      {importer.importOpen && (
+        <Suspense fallback={null}>
+          <ImportModal
+            key={`imp-${account?.platform ?? 'none'}-${account?.username ?? ''}-${importer.importAutoFetch}-${importer.importOpen}`}
+            open={importer.importOpen}
+            account={account}
+            autoFetchAccount={importer.importAutoFetch}
+            onClose={importer.closeImportModal}
+            onLoadGame={handleLoadGame}
+          />
+        </Suspense>
+      )}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            settings={settings}
+            onChange={setSettings}
+          />
+        </Suspense>
+      )}
 
       {toast && (
         <div
