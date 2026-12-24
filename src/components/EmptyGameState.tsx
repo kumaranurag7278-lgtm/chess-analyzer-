@@ -10,6 +10,7 @@ import { MoveBadge } from './MoveBadge';
 import { EvalGraph } from './EvalGraph';
 import { ErrorBoundary } from './ErrorBoundary';
 import { QueenFallbackSvg } from './QueenFallbackSvg';
+import { ExtensionModal } from './ExtensionModal';
 
 const QueenViewer = lazy(() => import('./QueenViewer'));
 
@@ -46,6 +47,7 @@ export function EmptyGameState({
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewPly, setPreviewPly] = useState<number>(DEFAULT_PREVIEW_PLY);
+  const [extensionOpen, setExtensionOpen] = useState(false);
 
   const handlePgnSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -319,14 +321,16 @@ export function EmptyGameState({
 
       <footer className="landing-footer">
         Stockfish 19 runs in your browser.{' '}
-        <a
-          href="https://raw.githubusercontent.com/kumaranurag7278-lgtm/chess-analyzer-/main/extension/kairo.user.js"
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          className="footer-link-btn"
+          onClick={() => setExtensionOpen(true)}
         >
           Add the one-click browser button
-        </a>
+        </button>
       </footer>
+
+      <ExtensionModal open={extensionOpen} onClose={() => setExtensionOpen(false)} />
     </div>
   );
 }

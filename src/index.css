@@ -3303,8 +3303,73 @@ dialog::backdrop {
   font-size: 14px;
 }
 
-.landing-footer a {
+.landing-footer a,
+.footer-link-btn {
   color: var(--text-2);
+}
+
+.footer-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.footer-link-btn:hover {
+  color: var(--text);
+}
+
+.ext-modal-body {
+  display: grid;
+  gap: 14px;
+}
+
+.ext-modal-intro {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.ext-option-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  background: var(--surface-2);
+}
+
+.ext-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ext-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.ext-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.ext-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .eg-metrics-grid {

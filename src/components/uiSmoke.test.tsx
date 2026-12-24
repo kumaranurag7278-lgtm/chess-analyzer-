@@ -59,6 +59,7 @@ describe('UI component SSR smoke tests', () => {
     expect(html).toContain('eval-graph-svg');
     expect(html).toContain('move-class-badge');
     expect(html).toContain('Add the one-click browser button');
+    expect(html).toContain('ckiro-extension.zip');
 
     const topHtml = renderToStaticMarkup(
       <TopBar
