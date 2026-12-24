@@ -490,8 +490,8 @@ function buildGameSummary(
   const userMoves = bundle.analyzedMoves.filter((m) => m.side === userSide);
   const deepVerified = bundle.scanMode === 'deep_hybrid';
 
-  // Detect if user reached a clearly winning position (>=72%) and failed to win
-  const reachedWinning = userMoves.some((m) => m.winBefore >= 72 || m.winAfter >= 75);
+  // Detect if user reached a clearly winning position (>=75%) and failed to win
+  const reachedWinning = userMoves.some((m) => m.winBefore >= 75 || m.winAfter >= 75);
   const threwAwayWin = reachedWinning && outcome !== 'win';
 
   // Pick the deciding moment proof (worst blunder/miss/mistake for user, else best turning point)

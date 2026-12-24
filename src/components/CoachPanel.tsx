@@ -289,17 +289,22 @@ export function CoachPanel({
           </div>
 
           <div className="line-chips" style={{ marginTop: 8 }}>
-            {variationMoves.map((vm, idx) => (
-              <button
-                key={`${vm.uci}-${idx}`}
-                type="button"
-                className={`line-chip ${idx === variationIndex ? 'active' : ''}`}
-                onClick={() => onSelectVariationStep?.(idx)}
-              >
-                {vm.side === 'w' ? `${Math.floor(idx / 2) + 1}. ` : ''}
-                {vm.san}
-              </button>
-            ))}
+            {variationMoves.map((vm, idx) => {
+              const plyNum = (variationAnchorPly ?? 0) + idx + 1;
+              const moveNum = Math.ceil(plyNum / 2);
+              const prefix = vm.side === 'w' ? `${moveNum}. ` : idx === 0 ? `${moveNum}... ` : '';
+              return (
+                <button
+                  key={`${vm.uci}-${idx}`}
+                  type="button"
+                  className={`line-chip ${idx === variationIndex ? 'active' : ''}`}
+                  onClick={() => onSelectVariationStep?.(idx)}
+                >
+                  {prefix}
+                  {vm.san}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -665,7 +670,7 @@ export function CoachPanel({
 
             {showRefutationLine && (
               <div className="line-box">
-                <div className="line-title" style={{ color: '#FCA5A5' }}>
+                <div className="line-title" style={{ color: 'var(--danger)' }}>
                   Opponent’s refutation
                 </div>
                 <div className="line-chips">

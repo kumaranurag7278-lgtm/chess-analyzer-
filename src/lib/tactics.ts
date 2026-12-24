@@ -257,7 +257,7 @@ export function uciLineToSan(startFen: string, uciPv: string[]): string[] {
 /**
  * Simulate the first few moves of a line and inspect material delta for `perspectiveSide`.
  */
-function simulateMaterialDelta(fenStart: string, uciLine: string[], perspectiveSide: Side, maxPlies = 5): {
+function simulateMaterialDelta(fenStart: string, uciLine: string[], perspectiveSide: Side, maxPlies = 6): {
   delta: number;
   capturedPieces: PieceSymbol[];
   firstMoveSan: string | null;
@@ -668,9 +668,9 @@ export function buildAnalyzedMove(params: {
     }
   }
 
-  // Analyze refutation material & mate consequences
-  const refSim = simulateMaterialDelta(move.fenAfter, refutationLineUci, side, 5);
-  const bestSim = bestMoveUci ? simulateMaterialDelta(move.fenBefore, bestLineUci, side, 5) : null;
+  // Analyze refutation material & mate consequences (even 6-ply horizon so captures include opponent recapture)
+  const refSim = simulateMaterialDelta(move.fenAfter, refutationLineUci, side, 6);
+  const bestSim = bestMoveUci ? simulateMaterialDelta(move.fenBefore, bestLineUci, side, 6) : null;
 
   if (evalAfter.scoreMateWhite !== null && !afterChess.isCheckmate()) {
     const mateForMover = side === 'w' ? evalAfter.scoreMateWhite : -evalAfter.scoreMateWhite;
@@ -904,7 +904,9 @@ function describeOpponentReply(
   fenAfter: string,
   refUci: string | undefined,
   oppName: string,
-  moverSide: Side
+  moverSide: Side,
+  playedCapture?: PieceSymbol | null,
+  playedTo?: Square
 ): { headlineHint?: string; phrase: string } | null {
   if (!refUci || refUci.length < 4) return null;
   const sim = new Chess(fenAfter);
@@ -936,8 +938,13 @@ function describeOpponentReply(
       };
     }
 
-    // Check if the reply captures a valuable piece
-    if (m.captured && PIECE_VALUE[m.captured] >= 3) {
+    // Check if the reply captures a valuable piece (skip routine equal/lesser recapture on the same square)
+    const isSimpleRecapture =
+      Boolean(playedCapture && playedTo) &&
+      m.to === playedTo &&
+      m.captured !== undefined &&
+      PIECE_VALUE[m.captured] <= PIECE_VALUE[playedCapture!];
+    if (m.captured && PIECE_VALUE[m.captured] >= 3 && !isSimpleRecapture) {
       return {
         headlineHint: `Loses your ${PIECE_NAME[m.captured]}`,
         phrase: `${oppName} can simply win your ${PIECE_NAME[m.captured]} with ${m.san}`,
@@ -1047,13 +1054,15 @@ function composeCoachingText(params: {
       f.kind === 'fork'
   );
   const topBestFact = bestFacts[0];
-  const pvSnippet = bestLineSan.length > 0 ? bestLineSan.slice(0, 4).join(' ') : null;
-  const refSnippet = refutationLineSan.length > 0 ? refutationLineSan.slice(0, 4).join(' ') : null;
+  const pvSnippet = bestLineSan.length > 0 ? bestLineSan.slice(0, 6).join(' ') : null;
+  const refSnippet = refutationLineSan.length > 0 ? refutationLineSan.slice(0, 6).join(' ') : null;
   const replyInsight = describeOpponentReply(
     move.fenAfter,
     refutationLineUci[0],
     oppName,
-    move.side
+    move.side,
+    (move.captured as PieceSymbol | undefined) ?? null,
+    move.to as Square
   );
 
   const buildBetterExplanation = (): string | undefined => {

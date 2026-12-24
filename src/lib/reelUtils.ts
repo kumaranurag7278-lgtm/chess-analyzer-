@@ -41,7 +41,7 @@ export function buildMistakeReelClips(games: CareerGameSummary[], maxClips = 12)
         ? `Watch how ${oppName} punishes it with ${punishMoves}.`
         : `${oppName} immediately takes over the game.`;
       const beatFixText = m.betterExplanation
-        ? `Instead, play ${m.betterExplanation}`
+        ? m.betterExplanation
         : m.bestMoveSan
         ? `Instead, ${m.bestMoveSan} keeps you safe and in control.`
         : `Taking a moment to check threats saves this position.`;

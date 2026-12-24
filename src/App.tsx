@@ -346,12 +346,18 @@ export default function App() {
     const id = window.setTimeout(() => {
       setCurrentPly((p) => {
         const next = Math.min(game.moves.length, p + 1);
+        if (next > p && settings.soundEnabled) {
+          const mv = game.moves[next - 1];
+          if (mv) {
+            playChessSound(soundKindForSan(mv.san, next === game.moves.length && game.meta.result !== '*'));
+          }
+        }
         if (next >= game.moves.length) setIsPlaying(false);
         return next;
       });
     }, 950);
     return () => window.clearTimeout(id);
-  }, [effectivePlaying, currentPly, game.moves.length]);
+  }, [effectivePlaying, currentPly, game.moves, game.meta.result, settings.soundEnabled]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -363,26 +369,52 @@ export default function App() {
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setIsPlaying(false);
-        if (!analysis.retryActive) selectPly(currentPly - 1);
+        if (analysis.botActive || analysis.retryActive) return;
+        if (analysis.activeVariationMove) {
+          if (analysis.variationIndex > 0) {
+            analysis.stepVariation(analysis.variationIndex - 1);
+          } else {
+            analysis.clearVariation();
+          }
+        } else {
+          selectPly(currentPly - 1);
+        }
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         setIsPlaying(false);
-        if (!analysis.retryActive) selectPly(currentPly + 1);
+        if (analysis.botActive || analysis.retryActive) return;
+        if (analysis.activeVariationMove) {
+          if (analysis.variationIndex < analysis.variationMoves.length - 1) {
+            analysis.stepVariation(analysis.variationIndex + 1);
+          }
+        } else {
+          selectPly(currentPly + 1);
+        }
       } else if (e.key === 'Home') {
         e.preventDefault();
         setIsPlaying(false);
-        if (!analysis.retryActive) selectPly(0);
+        if (analysis.botActive || analysis.retryActive) return;
+        if (analysis.activeVariationMove) {
+          analysis.stepVariation(0);
+        } else {
+          selectPly(0);
+        }
       } else if (e.key === 'End') {
         e.preventDefault();
         setIsPlaying(false);
-        if (!analysis.retryActive) selectPly(game.moves.length);
+        if (analysis.botActive || analysis.retryActive) return;
+        if (analysis.activeVariationMove) {
+          analysis.stepVariation(analysis.variationMoves.length - 1);
+        } else {
+          selectPly(game.moves.length);
+        }
       } else if (e.key.toLowerCase() === 'f') {
         setOrientation((o) => (o === 'w' ? 'b' : 'w'));
       } else if (e.key.toLowerCase() === 'z') {
         handleToggleFocus();
       } else if (e.key === ' ') {
         e.preventDefault();
-        if (!analysis.retryActive) {
+        if (!analysis.retryActive && !analysis.botActive && !analysis.activeVariationMove) {
           setIsPlaying((p) => (currentPly >= game.moves.length ? false : !p));
         }
       }
@@ -393,7 +425,7 @@ export default function App() {
     importer.importOpen,
     settingsOpen,
     view,
-    analysis.retryActive,
+    analysis,
     currentPly,
     game.moves.length,
     selectPly,
@@ -401,21 +433,43 @@ export default function App() {
   ]);
 
   const varEval = analysis.activeVariationMove?.eval;
-  const currentWhiteWin = varEval
-    ? varEval.winChanceWhite
-    : analysis.activeMove
-      ? analysis.activeMove.whiteWinAfter
-      : analysis.startEval?.winChanceWhite ?? 50;
-  const currentCp = varEval
-    ? varEval.scoreCpWhite
-    : analysis.activeMove
-      ? analysis.activeMove.cpWhiteAfter
-      : analysis.startEval?.scoreCpWhite ?? null;
-  const currentMate = varEval
-    ? varEval.scoreMateWhite
-    : analysis.activeMove
-      ? analysis.activeMove.mateWhiteAfter
-      : analysis.startEval?.scoreMateWhite ?? null;
+  const retryPrevMove =
+    analysis.retryActive && analysis.retryTargetMove && analysis.retryTargetMove.ply >= 2
+      ? analysis.analyzedMoves[analysis.retryTargetMove.ply - 2]
+      : null;
+  const currentWhiteWin = analysis.botActive
+    ? 50
+    : analysis.retryActive && analysis.retryTargetMove
+      ? analysis.retryTargetMove.side === 'w'
+        ? analysis.retryTargetMove.winBefore
+        : 100 - analysis.retryTargetMove.winBefore
+      : varEval
+        ? varEval.winChanceWhite
+        : analysis.activeMove
+          ? analysis.activeMove.whiteWinAfter
+          : analysis.startEval?.winChanceWhite ?? 50;
+  const currentCp = analysis.botActive
+    ? null
+    : analysis.retryActive && analysis.retryTargetMove
+      ? retryPrevMove
+        ? retryPrevMove.cpWhiteAfter
+        : analysis.startEval?.scoreCpWhite ?? null
+      : varEval
+        ? varEval.scoreCpWhite
+        : analysis.activeMove
+          ? analysis.activeMove.cpWhiteAfter
+          : analysis.startEval?.scoreCpWhite ?? null;
+  const currentMate = analysis.botActive
+    ? null
+    : analysis.retryActive && analysis.retryTargetMove
+      ? retryPrevMove
+        ? retryPrevMove.mateWhiteAfter
+        : analysis.startEval?.scoreMateWhite ?? null
+      : varEval
+        ? varEval.scoreMateWhite
+        : analysis.activeMove
+          ? analysis.activeMove.mateWhiteAfter
+          : analysis.startEval?.scoreMateWhite ?? null;
 
   const nextKeyPly = useMemo(() => {
     if (!analysis.report) return null;
@@ -483,8 +537,7 @@ export default function App() {
           }
         >
           <PlayerReviewView
-          key={`${account?.platform ?? lastPlayer.platform}-${account?.username ?? lastPlayer.username}`}
-          report={importer.careerReport}
+            report={importer.careerReport}
           isScanning={importer.careerScanning}
           scanStatus={importer.careerStatus}
           scanGameIndex={importer.careerGameIndex}
@@ -648,7 +701,9 @@ export default function App() {
               isPlaying={effectivePlaying}
               focusMode={focusMode}
               isFullscreen={isFullscreen}
-              onFirst={() => selectPly(0)}
+              onFirst={() =>
+                analysis.activeVariationMove ? analysis.stepVariation(0) : selectPly(0)
+              }
               onPrev={() =>
                 analysis.activeVariationMove
                   ? analysis.stepVariation(analysis.variationIndex - 1)
@@ -708,7 +763,7 @@ export default function App() {
               );
             })()}
 
-            {focusMode && analysis.activeMove && (
+            {focusMode && analysis.activeMove && !analysis.retryActive && (
               <div className="focus-coach-strip">
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                   <span
@@ -804,6 +859,7 @@ export default function App() {
                 selectPly(ply);
               }}
               onStartAnalyze={handleStartAnalyze}
+              onCancelAnalyze={analysis.cancelAnalyze}
               onJumpNextKey={handleJumpNextKey}
               onPreviewMove={(kind, step) => {
                 analysis.setPreviewLineKind(kind);

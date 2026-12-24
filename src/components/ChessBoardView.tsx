@@ -59,8 +59,8 @@ interface ChessBoardViewProps {
   onLast: () => void;
   onFlip: () => void;
   onToggleArrows: () => void;
-  onToggleFocus: () => void;
-  onToggleFullscreen: () => void;
+  onToggleFocus?: () => void;
+  onToggleFullscreen?: () => void;
   onCopyShareLink?: () => void;
   onCopyPgn?: () => void;
 }
@@ -448,24 +448,28 @@ export function ChessBoardView({
             >
               <FlipVertical2 size={16} />
             </button>
-            <button
-              type="button"
-              className={`ctrl-btn ${focusMode ? 'active' : ''}`}
-              onClick={onToggleFocus}
-              title={focusMode ? 'Exit Focus Mode (Z)' : 'Focus Mode — hide sidebar (Z)'}
-              aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
-            >
-              {focusMode ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
-            <button
-              type="button"
-              className={`ctrl-btn ${isFullscreen ? 'active' : ''}`}
-              onClick={onToggleFullscreen}
-              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            >
-              {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-            </button>
+            {onToggleFocus && (
+              <button
+                type="button"
+                className={`ctrl-btn ${focusMode ? 'active' : ''}`}
+                onClick={onToggleFocus}
+                title={focusMode ? 'Exit Focus Mode (Z)' : 'Focus Mode — hide sidebar (Z)'}
+                aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
+              >
+                {focusMode ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            )}
+            {onToggleFullscreen && (
+              <button
+                type="button"
+                className={`ctrl-btn ${isFullscreen ? 'active' : ''}`}
+                onClick={onToggleFullscreen}
+                title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              >
+                {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              </button>
+            )}
             {onCopyShareLink && (
               <button
                 type="button"

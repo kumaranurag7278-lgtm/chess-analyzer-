@@ -8,6 +8,7 @@ import { CLASS_META, classTextColor, formatEval, winChanceForSide } from '../lib
 import { MiniBoard } from './MiniBoard';
 import { MoveBadge } from './MoveBadge';
 import { EvalGraph } from './EvalGraph';
+import { ErrorBoundary } from './ErrorBoundary';
 import { QueenFallbackSvg } from './QueenFallbackSvg';
 
 const QueenViewer = lazy(() => import('./QueenViewer'));
@@ -208,7 +209,7 @@ export function EmptyGameState({
           </div>
 
           <div className="hero-queen">
-            <Suspense
+            <ErrorBoundary
               fallback={
                 <div
                   className="queen-stage"
@@ -219,8 +220,20 @@ export function EmptyGameState({
                 </div>
               }
             >
-              <QueenViewer />
-            </Suspense>
+              <Suspense
+                fallback={
+                  <div
+                    className="queen-stage"
+                    role="img"
+                    aria-label="Interactive 3D chess queen. Drag to rotate"
+                  >
+                    <QueenFallbackSvg className="queen-fallback-svg" />
+                  </div>
+                }
+              >
+                <QueenViewer />
+              </Suspense>
+            </ErrorBoundary>
           </div>
         </section>
 

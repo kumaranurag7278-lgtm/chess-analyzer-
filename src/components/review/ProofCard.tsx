@@ -85,7 +85,7 @@ export function ProofCard({
         <p className="proof-copy">{p.explanation}</p>
 
         <div className="proof-fix">
-          <strong style={{ color: '#9ed367' }}>Fix: </strong>
+          <strong style={{ color: 'var(--class-best)' }}>Fix: </strong>
           {p.fixText}
         </div>
 

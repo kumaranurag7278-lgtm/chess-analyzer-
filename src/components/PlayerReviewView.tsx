@@ -124,6 +124,9 @@ export function PlayerReviewView({
 
   const filteredReport = useMemo(() => {
     if (!report) return null;
+    if (windowFilter === 'all' && colorFilter === 'all' && timeControlFilter === 'all') {
+      return report;
+    }
     let games = report.games;
     if (windowFilter === 'last5') games = games.slice(0, 5);
     else if (windowFilter === 'last10') games = games.slice(0, 10);
@@ -349,7 +352,7 @@ export function PlayerReviewView({
                 onClick={() => setTab('proofs')}
               >
                 <ShieldAlert size={15} />
-                Mistake Proofs ({report.patterns.length})
+                Mistake Proofs ({activeReport?.patterns.length ?? report.patterns.length})
               </button>
               <button
                 type="button"
@@ -369,7 +372,7 @@ export function PlayerReviewView({
                 onClick={() => setTab('games')}
               >
                 <Layers size={15} />
-                Game Walkthrough ({report.games.length})
+                Game Walkthrough ({activeReport?.games.length ?? report.games.length})
               </button>
               </div>
               <button type="button" className="btn btn-sm btn-ghost" onClick={onStartReel}>

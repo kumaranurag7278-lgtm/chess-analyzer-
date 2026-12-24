@@ -59,6 +59,7 @@ interface AnalysisSidebarProps {
   aiSummaryError: string | null;
   onSelectPly: (ply: number) => void;
   onStartAnalyze: () => void;
+  onCancelAnalyze?: () => void;
   onJumpNextKey: () => void;
   onPreviewMove: (kind: 'refutation' | 'best', step: number) => void;
   onExitPreview: () => void;
@@ -119,6 +120,7 @@ export function AnalysisSidebar({
   aiSummaryError,
   onSelectPly,
   onStartAnalyze,
+  onCancelAnalyze,
   onJumpNextKey,
   onPreviewMove,
   onExitPreview,
@@ -188,9 +190,19 @@ export function AnalysisSidebar({
           <div className="progress-card" role="status" aria-live="polite">
             <div className="progress-row">
               <span>{analysisStatus || 'Analyzing game…'}</span>
-              <span style={{ color: 'var(--accent)' }}>
-                {progressPct}%
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: 'var(--accent)' }}>{progressPct}%</span>
+                {onCancelAnalyze && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={onCancelAnalyze}
+                    aria-label="Stop analysis"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
             </div>
             <div className="progress-track">
               <div className="progress-fill" style={{ width: `${progressPct}%` }} />

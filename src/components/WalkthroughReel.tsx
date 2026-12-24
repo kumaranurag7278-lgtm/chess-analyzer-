@@ -54,7 +54,8 @@ export function WalkthroughReel({
   const rafRef = useRef<number | null>(null);
   const beatStartRef = useRef<number>(0);
 
-  const clip = clips[clipIdx] ?? null;
+  const safeClipIdx = clips.length > 0 ? Math.min(clipIdx, clips.length - 1) : 0;
+  const clip = clips[safeClipIdx] ?? null;
 
   const stopSpeech = useCallback(() => {
     try {
@@ -316,8 +317,6 @@ export function WalkthroughReel({
           onLast={() => jumpToClip(clips.length - 1, 2)}
           onFlip={() => setFlipped((f) => !f)}
           onToggleArrows={() => setShowArrows((a) => !a)}
-          onToggleFocus={() => {}}
-          onToggleFullscreen={() => {}}
         />
       </section>
 
@@ -476,7 +475,7 @@ export function WalkthroughReel({
                 </div>
                 <div className="coach-speech">
                   <div className="coach-verdict-row">
-                    <span className="coach-verdict-title" style={{ color: '#262421' }}>
+                    <span className="coach-verdict-title">
                       {beat === 0 && (
                         <>
                           <span style={{ color: meta.color, fontFamily: 'var(--font-mono)' }}>

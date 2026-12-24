@@ -39,9 +39,12 @@ function getDefaultPoolSize(): number {
 class StockfishWorkerSlot {
   private worker: Worker | null = null;
   private ready = false;
+  private initPromise: Promise<void> | null = null;
   private currentMultiPv: 1 | 2 | 3 = 2;
   private cancelled = false;
+  private isSearching = false;
   private currentListener: ((line: string) => void) | null = null;
+  private settleActive: (() => void) | null = null;
   private activeSearchId = 0;
   private pendingStopPromise: Promise<void> | null = null;
   private resolvePendingStop: (() => void) | null = null;
@@ -56,17 +59,27 @@ class StockfishWorkerSlot {
     return run;
   }
 
-  async init(): Promise<void> {
-    if (this.worker && this.ready) return;
+  init(): Promise<void> {
+    if (this.worker && this.ready) return Promise.resolve();
+    if (this.initPromise) return this.initPromise;
 
-    this.worker = new Worker(`${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`);
+    this.initPromise = new Promise<void>((resolve, reject) => {
+      const worker = new Worker(`${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`);
+      this.worker = worker;
 
-    await new Promise<void>((resolve, reject) => {
-      const worker = this.worker!;
-      const timeout = setTimeout(
-        () => reject(new Error('Stockfish engine timed out while loading.')),
-        15000
-      );
+      const cleanupOnFail = () => {
+        worker.terminate();
+        if (this.worker === worker) {
+          this.worker = null;
+          this.ready = false;
+        }
+        this.initPromise = null;
+      };
+
+      const timeout = setTimeout(() => {
+        cleanupOnFail();
+        reject(new Error('Stockfish engine timed out while loading.'));
+      }, 15000);
 
       worker.onmessage = (e: MessageEvent) => {
         const line = typeof e.data === 'string' ? e.data : String(e.data ?? '');
@@ -86,11 +99,14 @@ class StockfishWorkerSlot {
 
       worker.onerror = (err) => {
         clearTimeout(timeout);
+        cleanupOnFail();
         reject(new Error(`Stockfish Worker error: ${err.message || 'failed to load WASM'}`));
       };
 
       worker.postMessage('uci');
     });
+
+    return this.initPromise;
   }
 
   newGame(): void {
@@ -172,7 +188,8 @@ class StockfishWorkerSlot {
   cancel(): void {
     this.cancelled = true;
     this.activeSearchId++;
-    if (this.worker && !this.pendingStopPromise) {
+    if (this.worker && this.isSearching) {
+      this.settleActive?.();
       this.armStopWaiter(this.worker);
     }
   }
@@ -180,8 +197,10 @@ class StockfishWorkerSlot {
   dispose(): void {
     this.cancelled = true;
     this.activeSearchId++;
+    this.settleActive?.();
     this.currentListener = null;
     this.clearPendingStop();
+    this.initPromise = null;
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;
@@ -219,22 +238,31 @@ class StockfishWorkerSlot {
 
       const bestMove = await new Promise<string | null>((resolve) => {
         let settled = false;
+        const finish = (val: string | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          this.isSearching = false;
+          this.settleActive = null;
+          this.currentListener = null;
+          resolve(val);
+        };
+
         const timeout = setTimeout(() => {
           if (settled || searchId !== this.activeSearchId) return;
-          settled = true;
+          finish(null);
           this.armStopWaiter(worker);
-          resolve(null);
         }, 6000);
+
+        this.isSearching = true;
+        this.settleActive = () => finish(null);
 
         this.currentListener = (line: string) => {
           if (settled || searchId !== this.activeSearchId) return;
           if (line.startsWith('bestmove ')) {
-            settled = true;
-            clearTimeout(timeout);
-            this.currentListener = null;
             this.clearPendingStop();
             const bm = line.split(/\s+/)[1];
-            resolve(bm && bm !== '(none)' ? bm : null);
+            finish(bm && bm !== '(none)' ? bm : null);
           }
         };
 
@@ -242,9 +270,11 @@ class StockfishWorkerSlot {
         worker.postMessage(goCmd);
       });
 
-      worker.postMessage('setoption name UCI_LimitStrength value false');
-      worker.postMessage('setoption name Skill Level value 20');
-      await this.syncReady();
+      if (!this.cancelled && this.worker === worker) {
+        worker.postMessage('setoption name UCI_LimitStrength value false');
+        worker.postMessage('setoption name Skill Level value 20');
+        await this.syncReady();
+      }
 
       return bestMove;
     });
@@ -306,14 +336,25 @@ class StockfishWorkerSlot {
 
       const bestMoveFromEngine = await new Promise<string | null>((resolve) => {
         let settled = false;
+        const finish = (val: string | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          this.isSearching = false;
+          this.settleActive = null;
+          this.currentListener = null;
+          resolve(val);
+        };
 
         const timeout = setTimeout(() => {
           if (settled || searchId !== this.activeSearchId) return;
-          settled = true;
           timedOut = true;
+          finish(null);
           this.armStopWaiter(worker);
-          resolve(null);
         }, maxTimeMs);
+
+        this.isSearching = true;
+        this.settleActive = () => finish(null);
 
         this.currentListener = (line: string) => {
           if (settled || searchId !== this.activeSearchId) return;
@@ -344,18 +385,19 @@ class StockfishWorkerSlot {
               }
             }
           } else if (line.startsWith('bestmove ')) {
-            settled = true;
-            clearTimeout(timeout);
-            this.currentListener = null;
             this.clearPendingStop();
             const bm = line.split(/\s+/)[1];
-            resolve(bm && bm !== '(none)' ? bm : null);
+            finish(bm && bm !== '(none)' ? bm : null);
           }
         };
 
         worker.postMessage(`position fen ${fen}`);
         worker.postMessage(`go depth ${depth}`);
       });
+
+      if (this.cancelled) {
+        throw new Error('Analysis cancelled');
+      }
 
       const lines: EngineLine[] = Array.from(pvMap.values())
         .sort((a, b) => a.multipv - b.multipv)
@@ -513,11 +555,16 @@ export class StockfishAnalyzer {
     let completed = 0;
 
     await runParallelQueue(activeSlots, fens.length, () => this.cancelled, async (slot, idx) => {
-      const ev = await slot.evaluatePosition(fens[idx], depth, multiPv, maxTimeMs);
-      if (this.cancelled) return;
-      results[idx] = ev;
-      completed++;
-      onItemDone?.(completed, fens.length, idx, ev);
+      try {
+        const ev = await slot.evaluatePosition(fens[idx], depth, multiPv, maxTimeMs);
+        if (this.cancelled) return;
+        results[idx] = ev;
+        completed++;
+        onItemDone?.(completed, fens.length, idx, ev);
+      } catch (err) {
+        if (err instanceof Error && err.message === 'Analysis cancelled') return;
+        throw err;
+      }
     });
 
     if (this.cancelled) {
@@ -555,14 +602,19 @@ export class StockfishAnalyzer {
     // Pass 1: Parallel quick scan (MultiPV = 1)
     await runParallelQueue(activeSlots, total, () => this.cancelled, async (slot, i) => {
       const d = bookMask?.[i] ? Math.min(pass1Depth, 10) : pass1Depth;
-      const ev = await slot.evaluatePosition(game.fens[i], d, 1, 2000);
-      if (this.cancelled) return;
-      results[i] = ev;
-      pass1Completed++;
-      const pct = Math.round((pass1Completed / total) * pass1Weight);
-      const label = `Quick scan (${Math.min(pass1Completed, game.moves.length)}/${game.moves.length})`;
-      onPositionUpdate?.([...results], { pct, label, pass: 'preview' });
-      onProgress(Math.round((pct / 100) * total), total, ev);
+      try {
+        const ev = await slot.evaluatePosition(game.fens[i], d, 1, 2000);
+        if (this.cancelled) return;
+        results[i] = ev;
+        pass1Completed++;
+        const pct = Math.round((pass1Completed / total) * pass1Weight);
+        const label = `Quick scan (${Math.min(pass1Completed, game.moves.length)}/${game.moves.length})`;
+        onPositionUpdate?.([...results], { pct, label, pass: 'preview' });
+        onProgress(Math.round((pct / 100) * total), total, ev);
+      } catch (err) {
+        if (err instanceof Error && err.message === 'Analysis cancelled') return;
+        throw err;
+      }
     });
 
     if (this.cancelled) {
@@ -645,18 +697,23 @@ export class StockfishAnalyzer {
       () => this.cancelled,
       async (slot, k) => {
         const { idx, multiPv } = refineTargets[k];
-        const ev = await slot.evaluatePosition(game.fens[idx], depth, multiPv, refineTimeout);
-        if (this.cancelled) return;
-        results[idx] = ev;
-        refineCompleted++;
-        const pct = Math.min(
-          100,
-          pass1Weight +
-            Math.round((refineCompleted / Math.max(1, refineTargets.length)) * (100 - pass1Weight))
-        );
-        const label = `Depth ${depth} review (${refineCompleted}/${refineTargets.length})`;
-        onPositionUpdate?.([...results], { pct, label, pass: 'refining' });
-        onProgress(Math.round((pct / 100) * total), total, ev);
+        try {
+          const ev = await slot.evaluatePosition(game.fens[idx], depth, multiPv, refineTimeout);
+          if (this.cancelled) return;
+          results[idx] = ev;
+          refineCompleted++;
+          const pct = Math.min(
+            100,
+            pass1Weight +
+              Math.round((refineCompleted / Math.max(1, refineTargets.length)) * (100 - pass1Weight))
+          );
+          const label = `Depth ${depth} review (${refineCompleted}/${refineTargets.length})`;
+          onPositionUpdate?.([...results], { pct, label, pass: 'refining' });
+          onProgress(Math.round((pct / 100) * total), total, ev);
+        } catch (err) {
+          if (err instanceof Error && err.message === 'Analysis cancelled') return;
+          throw err;
+        }
       }
     );
 

@@ -379,6 +379,11 @@ dialog::backdrop {
   color: #FCA5A5;
 }
 
+:root[data-theme="light"] .btn-danger {
+  background: rgba(176, 28, 28, 0.1);
+  color: #991b1b;
+}
+
 .btn-danger:hover:not(:disabled) {
   background: rgba(176, 28, 28, 0.34);
 }
@@ -1601,6 +1606,12 @@ dialog::backdrop {
   font-size: 0.82rem;
 }
 
+:root[data-theme="light"] .error-banner {
+  background: rgba(185, 28, 28, 0.08);
+  border-color: rgba(185, 28, 28, 0.32);
+  color: #991b1b;
+}
+
 .section-heading {
   font-size: 0.78rem;
   font-weight: 500;
@@ -1621,6 +1632,12 @@ dialog::backdrop {
   font-size: 0.84rem;
   line-height: 1.55;
   color: #e9d5ff;
+}
+
+:root[data-theme="light"] .ai-box {
+  background: rgba(147, 51, 234, 0.08);
+  border-color: rgba(147, 51, 234, 0.28);
+  color: var(--text);
 }
 
 .empty-coach {
@@ -2130,6 +2147,16 @@ dialog::backdrop {
   border-radius: 999px;
 }
 
+:root[data-theme="light"] .thrown-pill {
+  color: #991b1b;
+  background: rgba(185, 28, 28, 0.12);
+}
+
+.career-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
 /* =========================================================
    Guided Video-Style Mistakes Walkthrough Reel
    ========================================================= */
@@ -2236,6 +2263,66 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.reel-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.coach-bubble-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.coach-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+
+.coach-speech {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+
+.coach-verdict-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.coach-verdict-title {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.coach-speech-copy {
+  margin: 8px 0 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.eval-pill.light {
+  background: var(--bg-elevated);
+  color: var(--text);
 }
 
 @media (max-width: 780px) {
@@ -3178,6 +3265,10 @@ dialog::backdrop {
   color: var(--text-2);
 }
 
+.eg-metrics-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 @media (max-width: 900px) {
   .hero {
     grid-template-columns: 1fr;
@@ -3205,29 +3296,25 @@ dialog::backdrop {
   .nav-btn.hide-sm {
     display: none;
   }
+}
 
-  .eg-metrics-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@media (max-width: 640px) {
+  .top {
+    padding: 10px 12px;
+    gap: 4px;
   }
 
-  @media (max-width: 640px) {
-    .top {
-      padding: 10px 12px;
-      gap: 4px;
-    }
+  .logo {
+    font-size: 16px;
+  }
 
-    .logo {
-      font-size: 16px;
-    }
+  .nav-btn {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
 
-    .nav-btn {
-      padding: 6px 8px;
-      font-size: 13px;
-    }
-
-    .eg-metrics-grid {
-      grid-template-columns: 1fr;
-    }
+  .eg-metrics-grid {
+    grid-template-columns: 1fr;
   }
 }
 

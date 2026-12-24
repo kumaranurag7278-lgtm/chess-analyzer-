@@ -337,4 +337,69 @@ describe('StockfishAnalyzer race condition', () => {
     expect(results[1].timedOut).toBeUndefined();
     analyzer.dispose();
   });
+
+  it('does not deadlock the mutex when cancel() is called mid-search, and does not stall when idle', async () => {
+    class CancelSafeWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      sent: string[] = [];
+      searching = false;
+
+      postMessage(msg: string) {
+        this.sent.push(msg);
+        if (msg === 'uci') queueMicrotask(() => this.emit('uciok'));
+        else if (msg === 'isready') queueMicrotask(() => this.emit('readyok'));
+        else if (msg.startsWith('go depth')) {
+          this.searching = true;
+          // Hang search 1 until stop arrives; complete search 2 normally
+          if (this.sent.filter((m) => m.startsWith('go depth')).length >= 2) {
+            queueMicrotask(() => {
+              this.searching = false;
+              this.emit('info depth 12 multipv 1 score cp 45 pv e2e4 e7e5');
+              this.emit('bestmove e2e4');
+            });
+          }
+        } else if (msg === 'stop' && this.searching) {
+          this.searching = false;
+          setTimeout(() => this.emit('bestmove e2e4'), 5);
+        }
+      }
+
+      terminate() {}
+      emit(line: string) {
+        this.onmessage?.({ data: line } as MessageEvent);
+      }
+    }
+
+    vi.useRealTimers();
+    const workers: CancelSafeWorker[] = [];
+    vi.stubGlobal(
+      'Worker',
+      class extends CancelSafeWorker {
+        constructor() {
+          super();
+          workers.push(this);
+        }
+      }
+    );
+
+    const analyzer = new StockfishAnalyzer({ poolSize: 1 });
+    await analyzer.init();
+
+    // Idle cancel must NOT send 'stop'
+    analyzer.cancel();
+    expect(workers[0].sent).not.toContain('stop');
+
+    const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const pCancelled = analyzer.evaluatePosition(startFen, 16, 1, 25000);
+    await new Promise((r) => setTimeout(r, 10));
+    analyzer.cancel();
+    await expect(pCancelled).rejects.toThrow('Analysis cancelled');
+
+    // Subsequent search on the same analyzer must NOT deadlock and must succeed immediately
+    const res = await analyzer.evaluatePosition(startFen, 12, 1, 500);
+    expect(res.bestMoveUci).toBe('e2e4');
+    expect(res.scoreCpWhite).toBe(45);
+    analyzer.dispose();
+  });
 });

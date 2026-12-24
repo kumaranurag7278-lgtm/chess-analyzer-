@@ -252,7 +252,35 @@ export function useGameAnalysis({
       retryPliesOverride?: number[]
     ) => {
       engineRef.current?.cancel();
-      rawEvalsRef.current = null;
+      const restoredRawEvals: PositionAnalysis[] = [
+        bundle.startEval,
+        ...bundle.analyzedMoves.map((m) => ({
+          fen: m.fenAfter,
+          lines:
+            m.refutationLineUci.length > 0
+              ? [
+                  {
+                    pv: m.refutationLineUci,
+                    sanPv: m.refutationLineSan,
+                    scoreCp: m.cpWhiteAfter,
+                    scoreMate: m.mateWhiteAfter,
+                    winChance: m.whiteWinAfter,
+                    depth: 12,
+                  },
+                ]
+              : [],
+          bestMoveUci: m.refutationLineUci[0] ?? null,
+          bestMoveSan: m.refutationLineSan[0] ?? null,
+          winChanceWhite: m.whiteWinAfter,
+          scoreCpWhite: m.cpWhiteAfter,
+          scoreMateWhite: m.mateWhiteAfter,
+        })),
+      ];
+      rawEvalsRef.current = {
+        fensKey: getGameFensKey(bundle.game),
+        depth: 16,
+        evals: restoredRawEvals,
+      };
       setIsAnalyzing(false);
       setAnalysisError(null);
       setAiMoveError(null);
@@ -472,16 +500,20 @@ export function useGameAnalysis({
         fen:
           retryStatus === 'correct' || retryStatus === 'revealed'
             ? (() => {
-                const sim = new Chess(retryTargetMove.fenBefore);
-                const u = retryTargetMove.bestMoveUci;
-                if (u) {
-                  sim.move({
-                    from: u.slice(0, 2) as Square,
-                    to: u.slice(2, 4) as Square,
-                    promotion: (u[4] as PieceSymbol) || undefined,
-                  });
+                try {
+                  const sim = new Chess(retryTargetMove.fenBefore);
+                  const u = retryTargetMove.bestMoveUci;
+                  if (u && u.length >= 4) {
+                    sim.move({
+                      from: u.slice(0, 2) as Square,
+                      to: u.slice(2, 4) as Square,
+                      promotion: (u[4] as PieceSymbol) || undefined,
+                    });
+                  }
+                  return sim.fen();
+                } catch {
+                  return retryTargetMove.fenBefore;
                 }
-                return sim.fen();
               })()
             : retryTargetMove.fenBefore,
         lastMove:
