@@ -212,7 +212,6 @@ export function EmptyGameState({
             <ErrorBoundary
               fallback={
                 <div className="queen-promo-wrap">
-                  <div className="queen-headline">Every queen started as a pawn.</div>
                   <div
                     className="queen-stage"
                     role="img"
@@ -226,7 +225,6 @@ export function EmptyGameState({
               <Suspense
                 fallback={
                   <div className="queen-promo-wrap">
-                    <div className="queen-headline">Every queen started as a pawn.</div>
                     <div
                       className="queen-stage"
                       role="img"

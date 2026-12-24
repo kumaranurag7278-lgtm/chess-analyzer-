@@ -162,7 +162,8 @@ export default function QueenViewer() {
     const scene = new THREE.Scene();
     const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
 
-    scene.add(new THREE.HemisphereLight(0xfff1e6, 0x2a1208, 0.85));
+    // Bright warm ground bounce so downward-angled surfaces (like the queen's flared coronet) stay white in dark mode
+    scene.add(new THREE.HemisphereLight(0xfff6ed, 0xb8afa6, 1.0));
 
     const key = new THREE.DirectionalLight(0xffffff, 1.35);
     key.position.set(4, 8, 6);
@@ -579,7 +580,6 @@ export default function QueenViewer() {
 
   return (
     <div className="queen-promo-wrap">
-      <div className="queen-headline">Every queen started as a pawn.</div>
       <div ref={hostRef} className="queen-canvas-host" />
       <div className="queen-hud">
         <div aria-live="polite" className="queen-hud-text">
