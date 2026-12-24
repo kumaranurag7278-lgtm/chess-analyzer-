@@ -3,6 +3,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ORDERED_MOVE_CLASSES } from '../lib/evalMath';
 import { parsePgnToGame } from '../lib/importers';
 import { resolvePgnOrUrlToGame } from './importGameInput';
+import {
+  buildShareGameUrl,
+  clearPersistedSession,
+  loadPersistedSession,
+  parseInitialUrlSession,
+  savePersistedSession,
+} from './shareGameUrl';
 import { loadDemoCareerReview } from '../data/demoReview';
 import { MoveBadge } from './MoveBadge';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -284,5 +291,53 @@ describe('resolvePgnOrUrlToGame', () => {
 
   it('rejects empty input with a helpful message', async () => {
     await expect(resolvePgnOrUrlToGame('   ')).rejects.toThrow(/Paste a PGN or a Lichess game URL/i);
+  });
+});
+
+describe('shareGameUrl & session persistence', () => {
+  it('builds and parses shareable game URLs with ply and side', () => {
+    const shareUrl = buildShareGameUrl(
+      '1. e4 e5 2. Nf3 Nc6',
+      3,
+      'b',
+      'https://example.com/?lichess=old'
+    );
+    const parsedUrl = new URL(shareUrl);
+    const restored = parseInitialUrlSession(parsedUrl.search);
+
+    expect(restored).not.toBeNull();
+    expect(restored?.orientation).toBe('b');
+    expect(restored?.currentPly).toBe(3);
+    expect(restored?.game.moves).toHaveLength(4);
+  });
+
+  it('saves, loads, and clears persisted session in localStorage', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+
+    savePersistedSession({
+      pgn: '1. d4 d5 2. c4',
+      source: 'pgn',
+      currentPly: 2,
+      orientation: 'b',
+      userSideHint: 'b',
+      reviewSide: 'b',
+      view: 'board',
+    });
+
+    const loaded = loadPersistedSession();
+    expect(loaded).not.toBeNull();
+    expect(loaded?.currentPly).toBe(2);
+    expect(loaded?.orientation).toBe('b');
+    expect(loaded?.reviewSide).toBe('b');
+    expect(loaded?.game.moves).toHaveLength(3);
+
+    clearPersistedSession();
+    expect(loadPersistedSession()).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

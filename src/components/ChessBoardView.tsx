@@ -17,6 +17,7 @@ import {
   Pause,
   Play,
   Route,
+  Share2,
 } from 'lucide-react';
 import type { AnalyzedMove, BoardTheme, Side } from '../types/chess';
 import { CLASS_META, formatEval } from '../lib/evalMath';
@@ -60,6 +61,7 @@ interface ChessBoardViewProps {
   onToggleArrows: () => void;
   onToggleFocus: () => void;
   onToggleFullscreen: () => void;
+  onCopyShareLink?: () => void;
   onCopyPgn?: () => void;
 }
 
@@ -141,6 +143,7 @@ export function ChessBoardView({
   onToggleArrows,
   onToggleFocus,
   onToggleFullscreen,
+  onCopyShareLink,
 }: ChessBoardViewProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -454,6 +457,17 @@ export function ChessBoardView({
             >
               {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
             </button>
+            {onCopyShareLink && (
+              <button
+                type="button"
+                className="ctrl-btn"
+                onClick={onCopyShareLink}
+                title="Copy shareable link"
+                aria-label="Copy shareable link"
+              >
+                <Share2 size={16} />
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -19,31 +19,45 @@ import { SettingsModal } from './components/SettingsModal';
 import { PlayerReviewView } from './components/PlayerReviewView';
 import { WalkthroughReel } from './components/WalkthroughReel';
 import { AccountModal } from './components/AccountModal';
+import {
+  buildShareGameUrl,
+  clearPersistedSession,
+  loadPersistedSession,
+  parseInitialUrlSession,
+  savePersistedSession,
+} from './components/shareGameUrl';
 
 type AppView = 'board' | 'career' | 'reel';
 
 export default function App() {
-  const initialUrlImport = useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    const pgnParam = params.get('pgn');
-    const sideParam: Side = params.get('side') === 'b' ? 'b' : 'w';
-    if (!pgnParam) return null;
-    try {
-      return { game: parsePgnToGame(pgnParam, 'pgn'), side: sideParam };
-    } catch {
-      return null;
+  const initialSession = useMemo(() => {
+    const fromUrl = parseInitialUrlSession(window.location.search);
+    if (fromUrl) {
+      return {
+        game: fromUrl.game,
+        currentPly: fromUrl.currentPly,
+        orientation: fromUrl.orientation,
+        userSideHint: fromUrl.orientation,
+        reviewSide: null as Side | null,
+        view: 'board' as const,
+      };
     }
+    return loadPersistedSession();
   }, []);
 
-  const [view, setView] = useState<AppView>('board');
-  const [hasLoadedGame, setHasLoadedGame] = useState(() => Boolean(initialUrlImport));
+  const [view, setView] = useState<AppView>(() => initialSession?.view ?? 'board');
+  const [hasLoadedGame, setHasLoadedGame] = useState(() => Boolean(initialSession));
   const [game, setGame] = useState<LoadedGame>(
-    () => initialUrlImport?.game ?? parsePgnToGame(SAMPLE_GAMES[1].pgn, 'sample')
+    () => initialSession?.game ?? parsePgnToGame(SAMPLE_GAMES[1].pgn, 'sample')
   );
-  const [currentPly, setCurrentPly] = useState(0);
-  const [orientation, setOrientation] = useState<Side>(() => initialUrlImport?.side ?? 'w');
-  const [userSideHint, setUserSideHint] = useState<Side | null>(() => initialUrlImport?.side ?? null);
-  const [reviewSide, setReviewSide] = useState<Side | null>(null);
+  const [currentPly, setCurrentPly] = useState(() => initialSession?.currentPly ?? 0);
+  const [orientation, setOrientation] = useState<Side>(() => initialSession?.orientation ?? 'w');
+  const [userSideHint, setUserSideHint] = useState<Side | null>(
+    () => initialSession?.userSideHint ?? null
+  );
+  const [reviewSide, setReviewSide] = useState<Side | null>(
+    () => initialSession?.reviewSide ?? null
+  );
   const [activeTab, setActiveTab] = useState<PanelTab>('coach');
   const [isPlaying, setIsPlaying] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
@@ -227,8 +241,15 @@ export default function App() {
     [analysis]
   );
 
-  // Support 1-click import from the Kairo Chrome extension (?pgn=... or ?lichess=...)
+  // Restore cached analysis on initial mount for URL-imported or persisted session games,
+  // and support 1-click import from the Kairo Chrome extension (?pgn=... or ?lichess=...)
   useEffect(() => {
+    if (initialSession) {
+      void Promise.resolve().then(() => {
+        analysis.tryRestoreCachedAnalysis(initialSession.game, settings.depth);
+      });
+    }
+
     const params = new URLSearchParams(window.location.search);
     const pgnParam = params.get('pgn');
     const lichessParam = params.get('lichess');
@@ -252,6 +273,33 @@ export default function App() {
     // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Persist active game, ply, orientation, and view across page refreshes
+  useEffect(() => {
+    if (!hasLoadedGame) {
+      clearPersistedSession();
+      return;
+    }
+    savePersistedSession({
+      pgn: game.pgn,
+      source: game.meta.source,
+      currentPly,
+      orientation,
+      userSideHint,
+      reviewSide,
+      view: view === 'reel' ? 'board' : view,
+    });
+  }, [hasLoadedGame, game.pgn, game.meta.source, currentPly, orientation, userSideHint, reviewSide, view]);
+
+  const handleCopyShareLink = useCallback(async () => {
+    try {
+      const url = buildShareGameUrl(game.pgn, currentPly, orientation, window.location.href);
+      await navigator.clipboard.writeText(url);
+      showToast('Share link copied!');
+    } catch {
+      showToast('Could not copy share link.');
+    }
+  }, [game.pgn, currentPly, orientation, showToast]);
 
   const handleStartAnalyze = useCallback(() => {
     setIsPlaying(false);
@@ -587,6 +635,7 @@ export default function App() {
               onToggleArrows={toggleArrows}
               onToggleFocus={handleToggleFocus}
               onToggleFullscreen={handleToggleFullscreen}
+              onCopyShareLink={() => void handleCopyShareLink()}
             />
 
             {analysis.analyzedMoves.length > 0 && (() => {
