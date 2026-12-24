@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ORDERED_MOVE_CLASSES } from '../lib/evalMath';
 import { parsePgnToGame } from '../lib/importers';
+import { resolvePgnOrUrlToGame } from './importGameInput';
 import { loadDemoCareerReview } from '../data/demoReview';
 import { MoveBadge } from './MoveBadge';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -246,5 +247,42 @@ describe('UI component SSR smoke tests', () => {
     );
     expect(reportHtml).toContain('Analyzed 10');
     expect(reportHtml).toContain('Mistakes Walkthrough');
+  });
+});
+
+describe('resolvePgnOrUrlToGame', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('parses raw PGN moves with source pgn', async () => {
+    const game = await resolvePgnOrUrlToGame('1. e4 e5 2. Nf3 Nc6');
+    expect(game.meta.source).toBe('pgn');
+    expect(game.moves).toHaveLength(4);
+  });
+
+  it('fetches and parses a Lichess game URL with source lichess', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('[White "Alice"]\n[Black "Bob"]\n\n1. e4 e5 2. Qh5 Nc6 1-0', {
+        status: 200,
+      })
+    );
+
+    const game = await resolvePgnOrUrlToGame('https://lichess.org/AbCdEfGh/black');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain('https://lichess.org/game/export/AbCdEfGh');
+    expect(game.meta.source).toBe('lichess');
+    expect(game.meta.white).toBe('Alice');
+    expect(game.moves).toHaveLength(4);
+  });
+
+  it('gives clear guidance when a Chess.com game URL is pasted', async () => {
+    await expect(
+      resolvePgnOrUrlToGame('https://www.chess.com/game/live/123456789')
+    ).rejects.toThrow(/Chess\.com game URLs can't be fetched directly by ID/i);
+  });
+
+  it('rejects empty input with a helpful message', async () => {
+    await expect(resolvePgnOrUrlToGame('   ')).rejects.toThrow(/Paste a PGN or a Lichess game URL/i);
   });
 });

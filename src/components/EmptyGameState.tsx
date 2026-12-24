@@ -3,6 +3,7 @@ import type { AnalyzedGameBundle, ConnectedAccount, LoadedGame } from '../types/
 import { SAMPLE_GAMES } from '../data/sampleGames';
 import previewBundleRaw from '../data/landingPreviewBundle.json';
 import { parsePgnToGame, verifyPublicPlayer } from '../lib/importers';
+import { resolvePgnOrUrlToGame } from './importGameInput';
 import { CLASS_META, classTextColor, formatEval, winChanceForSide } from '../lib/evalMath';
 import { MiniBoard } from './MiniBoard';
 import { MoveBadge } from './MoveBadge';
@@ -40,23 +41,27 @@ export function EmptyGameState({
   );
   const [username, setUsername] = useState(account?.username ?? defaultUsername);
   const [pgnInput, setPgnInput] = useState('');
+  const [loadingPgn, setLoadingPgn] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewPly, setPreviewPly] = useState<number>(DEFAULT_PREVIEW_PLY);
 
-  const handlePgnSubmit = (e: React.FormEvent) => {
+  const handlePgnSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = pgnInput.trim();
     if (!trimmed) {
-      setError('Paste PGN moves first, or click "Try a sample game".');
+      setError('Paste PGN moves or a Lichess game URL first, or click "Try a sample game".');
       return;
     }
+    setError(null);
+    setLoadingPgn(true);
     try {
-      const parsed = parsePgnToGame(trimmed, 'pgn');
-      setError(null);
+      const parsed = await resolvePgnOrUrlToGame(trimmed);
       onLoadGame(parsed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not parse PGN.');
+      setError(err instanceof Error ? err.message : 'Could not parse PGN or fetch game URL.');
+    } finally {
+      setLoadingPgn(false);
     }
   };
 
@@ -112,11 +117,11 @@ export function EmptyGameState({
               Paste a game and get a move-by-move review from Stockfish, running in your browser.
             </p>
 
-            <form className="import" onSubmit={handlePgnSubmit}>
-              <label htmlFor="pgn">Paste your game</label>
+            <form className="import" onSubmit={(e) => void handlePgnSubmit(e)}>
+              <label htmlFor="pgn">Paste a PGN or Lichess game URL</label>
               <textarea
                 id="pgn"
-                placeholder="1. e4 e5 2. Nf3 Nc6 …"
+                placeholder="1. e4 e5 2. Nf3 Nc6 … or https://lichess.org/…"
                 value={pgnInput}
                 onChange={(e) => {
                   setPgnInput(e.target.value);
@@ -124,8 +129,8 @@ export function EmptyGameState({
                 }}
               />
               <div className="row">
-                <button className="btn btn-primary" type="submit">
-                  Review this game
+                <button className="btn btn-primary" type="submit" disabled={loadingPgn}>
+                  {loadingPgn ? 'Loading…' : 'Review this game'}
                 </button>
                 <button className="btn" type="button" onClick={handleTrySample}>
                   Try a sample game

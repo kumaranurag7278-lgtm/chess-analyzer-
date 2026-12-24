@@ -3,10 +3,10 @@ import { Loader2, Search, X } from 'lucide-react';
 import type { ConnectedAccount, LoadedGame, RemoteGameSummary, Side } from '../types/chess';
 import {
   fetchChessComGames,
-  fetchLichessGameByUrl,
   fetchLichessGames,
   parsePgnToGame,
 } from '../lib/importers';
+import { resolvePgnOrUrlToGame } from './importGameInput';
 
 interface ImportModalProps {
   open: boolean;
@@ -110,16 +110,7 @@ export function ImportModal({
     }
     setLoading(true);
     try {
-      let finalPgn = trimmed;
-      let source: LoadedGame['meta']['source'] = 'pgn';
-      if (/lichess\.org\/[a-zA-Z0-9]{8}/.test(trimmed)) {
-        const fetched = await fetchLichessGameByUrl(trimmed);
-        if (fetched) {
-          finalPgn = fetched;
-          source = 'lichess';
-        }
-      }
-      const game = parsePgnToGame(finalPgn, source);
+      const game = await resolvePgnOrUrlToGame(trimmed);
       onLoadGame(game);
       setPgnText('');
       onClose();
