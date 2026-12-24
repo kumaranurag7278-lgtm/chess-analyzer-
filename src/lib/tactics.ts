@@ -1282,7 +1282,7 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
     const tips: RankUpTip[] = [];
     const sideMoves = moves.filter((m) => m.side === side);
     const hangingCount = sideMoves.filter((m) => m.facts.some((f) => f.kind === 'hanging')).length;
-    const forkMissed = sideMoves.filter((m) => m.facts.some((f) => f.kind === 'fork' && m.winLoss >= 8)).length;
+    const forkMissed = sideMoves.filter((m) => classifyTacticalError(m) === 'fork').length;
     const mateMissed = sideMoves.filter((m) => m.facts.some((f) => f.kind === 'mate' && m.winLoss >= 10));
     const worst = [...sideMoves].sort((a, b) => b.winLoss - a.winLoss)[0];
     const worstOpening = [...sideMoves.filter((m) => m.phase === 'opening')].sort((a, b) => b.winLoss - a.winLoss)[0];
@@ -1299,7 +1299,7 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
     }
 
     if (forkMissed > 0) {
-      const ex = sideMoves.find((m) => m.facts.some((f) => f.kind === 'fork' && m.winLoss >= 8));
+      const ex = sideMoves.find((m) => classifyTacticalError(m) === 'fork');
       tips.push({
         title: 'Watch for opponent forks',
         detail: `${forkMissed} move${forkMissed === 1 ? '' : 's'} walked into a detected tactical fork.`,
@@ -1377,22 +1377,44 @@ export function buildGameReport(loaded: LoadedGame, moves: AnalyzedMove[]): Game
 export function classifyTacticalError(move: AnalyzedMove): 'hanging' | 'fork' | 'missed' | null {
   if (move.winLoss <= 10) return null;
 
-  // (a) Leaves a piece worth 3+ hanging
+  // (a) Leaves a piece worth 3+ newly hanging
   try {
+    const chessBefore = new Chess(move.fenBefore);
     const chessAfter = new Chess(move.fenAfter);
-    const hanging = findHangingPieces(chessAfter, move.side);
-    if (hanging.some((h) => PIECE_VALUE[h.type] >= 3)) {
+    const hangingBefore = findHangingPieces(chessBefore, move.side);
+    const hangingAfter = findHangingPieces(chessAfter, move.side);
+    const newlyHanging = hangingAfter.filter(
+      (h) => !hangingBefore.some((b) => b.square === h.square && b.type === h.type)
+    );
+    if (newlyHanging.some((h) => PIECE_VALUE[h.type] >= 3)) {
       return 'hanging';
     }
   } catch {
     // Ignore invalid FENs in minimal test fixtures and fall back to facts
   }
-  if (move.facts.some((f) => f.kind === 'hanging' && !/\bpawn\b/i.test(f.label))) {
+  if (move.facts.some((f) => f.kind === 'hanging' && !/\bpawn\b/i.test(f.detail))) {
     return 'hanging';
   }
 
-  // (b) Allows a fork
-  if (move.facts.some((f) => f.kind === 'fork')) {
+  // (b) Allows a fork for the opponent via refutation line (do not count player's own fork)
+  try {
+    const refUci = move.refutationLineUci?.[0];
+    if (refUci && refUci.length >= 4) {
+      const afterChess = new Chess(move.fenAfter);
+      const enemy: Side = move.side === 'w' ? 'b' : 'w';
+      const moved = afterChess.move({
+        from: refUci.slice(0, 2) as Square,
+        to: refUci.slice(2, 4) as Square,
+        promotion: (refUci[4] as PieceSymbol) || undefined,
+      });
+      if (moved && detectForkFromSquare(afterChess, moved.to, enemy).length >= 2) {
+        return 'fork';
+      }
+    }
+  } catch {
+    // Ignore invalid FEN/refutation in minimal test fixtures
+  }
+  if (move.facts.some((f) => f.kind === 'fork' && !/^Simultaneously attacks/i.test(f.detail))) {
     return 'fork';
   }
 

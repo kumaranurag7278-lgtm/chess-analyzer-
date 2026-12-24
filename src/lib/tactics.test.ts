@@ -438,4 +438,50 @@ describe('Tactical detectors (small FEN positions)', () => {
     });
     expect(allowedMate.facts.some((f) => f.kind === 'mate' && f.label === 'Allows mate in 1')).toBe(true);
   });
+
+  it('classifyTacticalError does not misclassify pre-existing hanging pieces or the mover own fork', () => {
+    // White has a pre-existing hanging rook on a4 in both fenBefore and fenAfter; moves Kh2 -> not newly hanging
+    const preHangingBefore = '4k3/8/8/1b6/R7/8/8/4K3 w - - 0 1';
+    const preHangingGame = parsePgnToGame(`[SetUp "1"]\n[FEN "${preHangingBefore}"]\n\n1. Kf2 *`);
+    const analyzedPre = buildAnalyzedMove({
+      move: preHangingGame.moves[0],
+      evalBefore: {
+        fen: preHangingBefore,
+        lines: [{ pv: ['a4a8'], sanPv: ['Ra8+'], scoreCp: 100, scoreMate: null, winChance: 59, depth: 12 }],
+        bestMoveUci: 'a4a8',
+        bestMoveSan: 'Ra8+',
+        winChanceWhite: 59,
+        scoreCpWhite: 100,
+        scoreMateWhite: null,
+      },
+      evalAfter: {
+        fen: preHangingGame.moves[0].fenAfter,
+        lines: [{ pv: ['b5a4'], sanPv: ['Bxa4'], scoreCp: -400, scoreMate: null, winChance: 19, depth: 12 }],
+        bestMoveUci: 'b5a4',
+        bestMoveSan: 'Bxa4',
+        winChanceWhite: 19,
+        scoreCpWhite: -400,
+        scoreMateWhite: null,
+      },
+      isBook: false,
+      openingInfo: null,
+    });
+    expect(classifyTacticalError(analyzedPre)).not.toBe('hanging');
+
+    // Mover's own fork fact ('Simultaneously attacks...') with winLoss > 10 is NOT classified as walking into a fork
+    const ownForkAnalyzed = {
+      ...analyzedPre,
+      winLoss: 15,
+      refutationLineUci: [],
+      facts: [
+        {
+          kind: 'fork' as const,
+          label: 'Fork',
+          detail: 'Simultaneously attacks the king on e8 and the rook on a8.',
+        },
+      ],
+      bestFacts: [],
+    };
+    expect(classifyTacticalError(ownForkAnalyzed)).toBeNull();
+  });
 });

@@ -246,19 +246,21 @@ export async function fetchChessComGames(
       break;
     }
     if (!res.ok) continue;
-    const data = (await res.json()) as {
-      games?: Array<{
-        url?: string;
-        pgn?: string;
-        time_class?: string;
-        end_time?: number;
-        white?: { username?: string; rating?: number; result?: string };
-        black?: { username?: string; rating?: number; result?: string };
-      }>;
-    };
-    const games = (data.games ?? []).slice().reverse();
-    for (const g of games) {
-      if (!g.pgn || g.pgn.trim().length === 0) continue;
+      const data = (await res.json()) as {
+        games?: Array<{
+          url?: string;
+          pgn?: string;
+          rules?: string;
+          time_class?: string;
+          end_time?: number;
+          white?: { username?: string; rating?: number; result?: string };
+          black?: { username?: string; rating?: number; result?: string };
+        }>;
+      };
+      const games = (data.games ?? []).slice().reverse();
+      for (const g of games) {
+        if (!g.pgn || g.pgn.trim().length === 0) continue;
+        if (g.rules && g.rules !== 'chess') continue;
       const whiteResult = g.white?.result;
       const blackResult = g.black?.result;
       let result = '*';
@@ -311,7 +313,7 @@ export async function fetchLichessGames(username: string, limit = 15): Promise<R
   const user = username.trim();
   if (!user) throw new Error('Enter a Lichess username.');
 
-  const url = `https://lichess.org/api/games/user/${encodeURIComponent(user)}?max=${limit}&pgnInJson=true&opening=true`;
+  const url = `https://lichess.org/api/games/user/${encodeURIComponent(user)}?max=${limit}&pgnInJson=true&opening=true&finished=true&perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence`;
   const res = await fetchWithRetry(
     url,
     { headers: { Accept: 'application/x-ndjson' } },
@@ -343,6 +345,7 @@ export async function fetchLichessGames(username: string, limit = 15): Promise<R
     try {
       const g = JSON.parse(line) as {
         id: string;
+        variant?: string;
         speed?: string;
         createdAt?: number;
         winner?: 'white' | 'black';
@@ -354,6 +357,7 @@ export async function fetchLichessGames(username: string, limit = 15): Promise<R
         };
       };
       if (!g.pgn) continue;
+      if (g.variant && g.variant !== 'standard') continue;
       const result = g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '½-½';
       const dateStr = g.createdAt
         ? new Date(g.createdAt).toLocaleDateString(undefined, {
@@ -385,13 +389,33 @@ export async function fetchLichessGames(username: string, limit = 15): Promise<R
   return summaries;
 }
 
+const LICHESS_RESERVED_PATHS = new Set([
+  'training',
+  'analysis',
+  'broadcast',
+  'practice',
+  'streamer',
+  'insights',
+  'timeline',
+  'tournament',
+]);
+
+export function parseLichessGameId(urlOrId: string): string | null {
+  const match = urlOrId
+    .trim()
+    .match(/lichess\.org\/([a-zA-Z0-9]{8})(?:\/(?:white|black))?(?:$|[?#/])/i);
+  if (!match) return null;
+  const id = match[1];
+  if (LICHESS_RESERVED_PATHS.has(id.toLowerCase())) return null;
+  return id;
+}
+
 /**
  * If user pastes a Lichess game URL (e.g. https://lichess.org/AbCdEfGh), fetch its PGN.
  */
 export async function fetchLichessGameByUrl(urlOrId: string): Promise<string | null> {
-  const match = urlOrId.trim().match(/lichess\.org\/([a-zA-Z0-9]{8})/);
-  if (!match) return null;
-  const gameId = match[1];
+  const gameId = parseLichessGameId(urlOrId);
+  if (!gameId) return null;
   const res = await fetchWithRetry(
     `https://lichess.org/game/export/${gameId}?clocks=0&evals=0`,
     { headers: { Accept: 'application/x-chess-pgn' } },

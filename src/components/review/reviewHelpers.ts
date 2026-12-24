@@ -103,7 +103,9 @@ export function buildCategoryAdvice(category: MistakeCategory, report: CareerRep
   }
   const eg = report.endgameAudit;
   const egNote =
-    eg.endgameAccuracy !== null && eg.middlegameAccuracy !== null
+    eg.endgameAccuracy !== null &&
+    eg.middlegameAccuracy !== null &&
+    eg.endgameAccuracy < eg.middlegameAccuracy
       ? ` Your endgame accuracy (${eg.endgameAccuracy}%) is below your middlegame (${eg.middlegameAccuracy}%).`
       : '';
   return `Activate your king immediately in the endgame, keep rooks behind passed pawns, and calculate pawn races carefully.${egNote}`;

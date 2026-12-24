@@ -48,6 +48,8 @@ export function WalkthroughReel({
   const [playing, setPlaying] = useState(true);
   const [finished, setFinished] = useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
+  const [flipped, setFlipped] = useState(false);
+  const [showArrows, setShowArrows] = useState(true);
   const [beatProgress, setBeatProgress] = useState(0);
   const rafRef = useRef<number | null>(null);
   const beatStartRef = useRef<number>(0);
@@ -226,7 +228,11 @@ export function WalkthroughReel({
         // ignore
       }
     }
-    const fakeBestBadge: AnalyzedMove = { ...m, classification: 'best' };
+    const bestMoveBadge: AnalyzedMove = {
+      ...m,
+      san: m.bestMoveSan ?? m.san,
+      classification: 'best',
+    };
     const prevMove = m.ply >= 2 ? clip.bundle.analyzedMoves[m.ply - 2] : null;
     const beforeCp = prevMove ? prevMove.cpWhiteAfter : clip.bundle.startEval.scoreCpWhite;
     const beforeMate = prevMove ? prevMove.mateWhiteAfter : clip.bundle.startEval.scoreMateWhite;
@@ -235,7 +241,7 @@ export function WalkthroughReel({
       lastMove: lastM,
       arrows: lastM ? [{ orig: lastM[0], dest: lastM[1], brush: 'green' as const }] : [],
       badgeSquare: lastM ? lastM[1] : null,
-      badgeMove: fakeBestBadge,
+      badgeMove: bestMoveBadge,
       whiteWin: m.side === 'w' ? m.winBefore : 100 - m.winBefore,
       cp: beforeCp,
       mate: beforeMate,
@@ -273,10 +279,10 @@ export function WalkthroughReel({
         <ChessBoardView
           fen={stage.fen}
           lastMove={stage.lastMove}
-          orientation={clip.userSide}
+          orientation={flipped ? (clip.userSide === 'w' ? 'b' : 'w') : clip.userSide}
           theme={boardTheme}
           showEvalBar={showEvalBar}
-          showArrows={true}
+          showArrows={showArrows}
           whiteWinPercent={stage.whiteWin}
           evalCp={stage.cp}
           evalMate={stage.mate}
@@ -308,11 +314,10 @@ export function WalkthroughReel({
           }}
           onNext={() => advance()}
           onLast={() => jumpToClip(clips.length - 1, 2)}
-          onFlip={() => {}}
-          onToggleArrows={() => {}}
+          onFlip={() => setFlipped((f) => !f)}
+          onToggleArrows={() => setShowArrows((a) => !a)}
           onToggleFocus={() => {}}
           onToggleFullscreen={() => {}}
-          onCopyPgn={() => {}}
         />
       </section>
 

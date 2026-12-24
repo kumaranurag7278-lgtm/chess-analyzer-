@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ORDERED_MOVE_CLASSES } from '../lib/evalMath';
-import { parsePgnToGame } from '../lib/importers';
+import { parseLichessGameId, parsePgnToGame } from '../lib/importers';
+import { buildCategoryAdvice } from './review/reviewHelpers';
 import { resolvePgnOrUrlToGame } from './importGameInput';
 import {
   buildShareGameUrl,
@@ -339,5 +340,22 @@ describe('shareGameUrl & session persistence', () => {
     clearPersistedSession();
     expect(loadPersistedSession()).toBeNull();
     vi.unstubAllGlobals();
+  });
+
+  it('rejects non-game Lichess paths in parseLichessGameId and guards endgame advice copy', async () => {
+    expect(parseLichessGameId('https://lichess.org/training')).toBeNull();
+    expect(parseLichessGameId('https://lichess.org/analysis')).toBeNull();
+    expect(parseLichessGameId('https://lichess.org/AbCdEfGh/black')).toBe('AbCdEfGh');
+
+    const demoReport = await loadDemoCareerReview();
+    const reportWithStrongEndgame = {
+      ...demoReport,
+      endgameAudit: {
+        ...demoReport.endgameAudit,
+        endgameAccuracy: 92,
+        middlegameAccuracy: 80,
+      },
+    };
+    expect(buildCategoryAdvice('endgame', reportWithStrongEndgame)).not.toContain('is below your middlegame');
   });
 });

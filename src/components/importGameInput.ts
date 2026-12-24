@@ -1,7 +1,6 @@
 import type { LoadedGame } from '../types/chess';
-import { fetchLichessGameByUrl, parsePgnToGame } from '../lib/importers';
+import { fetchLichessGameByUrl, parseLichessGameId, parsePgnToGame } from '../lib/importers';
 
-const LICHESS_URL_RE = /lichess\.org\/[a-zA-Z0-9]{8}/i;
 const CHESSCOM_GAME_URL_RE = /chess\.com\/(?:[a-z]{2}\/)?game\/(?:live|daily)\/\d+/i;
 
 /**
@@ -19,7 +18,7 @@ export async function resolvePgnOrUrlToGame(rawInput: string): Promise<LoadedGam
     );
   }
 
-  if (LICHESS_URL_RE.test(trimmed)) {
+  if (parseLichessGameId(trimmed)) {
     const fetched = await fetchLichessGameByUrl(trimmed);
     if (!fetched) {
       throw new Error('Could not fetch that Lichess game.');

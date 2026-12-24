@@ -148,7 +148,11 @@ export function ChessBoardView({
   const frameRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
+  const fenRef = useRef(fen);
   const onUserMoveRef = useRef(onUserMove);
+  useEffect(() => {
+    fenRef.current = fen;
+  }, [fen]);
   useEffect(() => {
     onUserMoveRef.current = onUserMove;
   }, [onUserMove]);
@@ -188,11 +192,16 @@ export function ChessBoardView({
         dests: interactiveMode ? computeDests(fen) : new Map(),
         events: {
           after: (orig, dest) => {
-            const c = new Chess(fen);
-            const piece = c.get(orig as Square);
-            const isPromo =
-              piece?.type === 'p' &&
-              ((piece.color === 'w' && dest[1] === '8') || (piece.color === 'b' && dest[1] === '1'));
+            let isPromo = false;
+            try {
+              const c = new Chess(fenRef.current);
+              const piece = c.get(orig as Square);
+              isPromo =
+                piece?.type === 'p' &&
+                ((piece.color === 'w' && dest[1] === '8') || (piece.color === 'b' && dest[1] === '1'));
+            } catch {
+              isPromo = false;
+            }
             onUserMoveRef.current?.(orig, dest, isPromo ? 'q' : undefined);
           },
         },

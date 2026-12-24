@@ -159,8 +159,10 @@ export function PlayerReviewView({
       ? Math.round(((Math.max(0, scanGameIndex - 1) + scanGameFraction) / scanGameTotal) * 100)
       : 0;
 
+  const activeReport = filteredReport ?? report;
+
   const findGame = (gameId: string): CareerGameSummary | undefined =>
-    (filteredReport ?? report)?.games.find((g) => g.gameId === gameId);
+    activeReport?.games.find((g) => g.gameId === gameId);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,7 +171,7 @@ export function PlayerReviewView({
     onStartScan({ platform, username: username.trim(), count, mode });
   };
 
-  const maxBucket = Math.max(1, ...(report?.blunderBuckets.map((b) => b.count) ?? [1]));
+  const maxBucket = Math.max(1, ...(activeReport?.blunderBuckets.map((b) => b.count) ?? [1]));
 
   return (
     <div className="career-shell scroller">
@@ -1052,10 +1054,10 @@ export function PlayerReviewView({
                 <div className="career-panel">
                   <div className="career-panel-head">
                     <h2>When You Make Mistakes &amp; Blunders</h2>
-                    <span className="hint-text">By move number across {report.totalGames} games</span>
+                    <span className="hint-text">By move number across {activeReport?.totalGames ?? 0} games</span>
                   </div>
                   <div className="bucket-chart">
-                    {report.blunderBuckets.map((b) => (
+                    {(activeReport?.blunderBuckets ?? []).map((b) => (
                       <div key={b.range} className="bucket-col">
                         <div className="bucket-count">{b.count}</div>
                         <div className="bucket-bar-wrap">
@@ -1077,9 +1079,9 @@ export function PlayerReviewView({
             )}
 
             {/* TAB 2: MISTAKE PROOFS */}
-            {tab === 'proofs' && (
+            {tab === 'proofs' && activeReport && (
               <MistakeProofsTab
-                report={report}
+                report={activeReport}
                 showFixSet={showFixSet}
                 findGame={findGame}
                 onToggleFix={toggleProofFix}
@@ -1089,9 +1091,9 @@ export function PlayerReviewView({
             )}
 
             {/* TAB 3: OPENINGS & ENDGAMES */}
-            {tab === 'openings' && (
+            {tab === 'openings' && activeReport && (
               <OpeningsEndgamesTab
-                report={report}
+                report={activeReport}
                 showFixSet={showFixSet}
                 findGame={findGame}
                 onToggleFix={toggleProofFix}
@@ -1101,9 +1103,9 @@ export function PlayerReviewView({
             )}
 
             {/* TAB 4: GAME-BY-GAME WALKTHROUGH */}
-            {tab === 'games' && (
+            {tab === 'games' && activeReport && (
               <GamesWalkthroughTab
-                report={report}
+                report={activeReport}
                 showFixSet={showFixSet}
                 findGame={findGame}
                 onToggleFix={toggleProofFix}
