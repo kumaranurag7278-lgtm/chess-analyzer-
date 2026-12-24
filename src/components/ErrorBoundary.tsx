@@ -39,8 +39,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           alignItems: 'center',
           justifyContent: 'center',
           padding: 24,
-          background: 'var(--bg-app)',
-          color: 'var(--text-primary)',
+          background: 'var(--bg)',
+          color: 'var(--text)',
         }}
       >
         <div

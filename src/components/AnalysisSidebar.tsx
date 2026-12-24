@@ -198,7 +198,11 @@ export function AnalysisSidebar({
           </div>
         )}
 
-        {analysisError && <div className="error-banner">{analysisError}</div>}
+        {analysisError && (
+          <div className="error-banner" role="alert">
+            {analysisError}
+          </div>
+        )}
 
         {activeTab === 'coach' && (
           <CoachPanel

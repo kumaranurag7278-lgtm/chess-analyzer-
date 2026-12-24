@@ -96,7 +96,7 @@ export function OpeningsEndgamesTab({
             Endgame Conversion Audit
           </h2>
         </div>
-        <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+        <div className="kpi-grid eg-metrics-grid">
           <div className="kpi-card">
             <div className="kpi-label">Endgames Reached</div>
             <div className="kpi-value">{report.endgame.gamesReached}</div>

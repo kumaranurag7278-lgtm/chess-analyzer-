@@ -200,7 +200,7 @@ export function EmptyGameState({
               )}
 
               {error && (
-                <div className="error-banner" style={{ marginTop: 12 }}>
+                <div className="error-banner" role="alert" style={{ marginTop: 12 }}>
                   {error}
                 </div>
               )}

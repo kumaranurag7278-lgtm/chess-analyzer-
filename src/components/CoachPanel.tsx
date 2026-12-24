@@ -405,7 +405,7 @@ export function CoachPanel({
     return (
       <div className="retry-card">
         <div className="coach-badge-row">
-          <span className="move-badge" style={{ background: 'rgba(92, 139, 176, 0.25)', color: '#c4dced' }}>
+          <span className="move-badge" style={{ background: 'rgba(92, 139, 176, 0.25)', color: 'var(--text)' }}>
             <Target size={14} />
             Retry Mistakes ({retryIndex + 1} / {retryTotal})
           </span>
@@ -416,7 +416,7 @@ export function CoachPanel({
 
         <h3 className="coach-headline">
           Move {move.moveNumber}: {sideName} played{' '}
-          <span style={{ color: '#ff9c91', fontFamily: 'var(--font-mono)' }}>{move.san}</span> (
+          <span style={{ color: 'var(--danger)', fontFamily: 'var(--font-mono)' }}>{move.san}</span> (
           {CLASS_META[move.classification].label})
         </h3>
         <p className="coach-copy">
@@ -727,7 +727,11 @@ export function CoachPanel({
                 {aiLoading ? 'Asking AI Coach…' : 'Explain simpler with AI Coach'}
               </button>
             )}
-            {aiError && <div className="error-banner">{aiError}</div>}
+            {aiError && (
+              <div className="error-banner" role="alert">
+                {aiError}
+              </div>
+            )}
           </div>
         </details>
       )}

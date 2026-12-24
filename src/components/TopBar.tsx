@@ -29,7 +29,7 @@ export function TopBar({
         <span>Kairo</span>
       </button>
 
-      <button type="button" className="nav-btn hide-sm" onClick={onOpenImport}>
+      <button type="button" className="nav-btn" onClick={onOpenImport}>
         Import
       </button>
 
@@ -43,7 +43,7 @@ export function TopBar({
 
       <button
         type="button"
-        className="nav-btn hide-sm"
+        className="nav-btn"
         onClick={onOpenSettings}
         aria-label="Open settings"
       >

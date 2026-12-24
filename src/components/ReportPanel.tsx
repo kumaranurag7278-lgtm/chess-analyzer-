@@ -48,7 +48,7 @@ export function ReportPanel({
     <div className="phase-card">
       <div className="phase-name">{label}</div>
       <div className="phase-vals">
-        <span style={{ color: '#f8fafc' }} title="White">
+        <span style={{ color: 'var(--text)' }} title="White">
           {w !== null ? `${Math.round(w)}%` : '—'}
         </span>
         <span style={{ color: 'var(--text-muted)' }}>/</span>
@@ -130,7 +130,7 @@ export function ReportPanel({
       <div className="acc-grid">
         <div className="acc-card">
           <div className="acc-label">White · {meta.white}</div>
-          <div className="acc-score" style={{ color: '#f8fafc' }}>
+          <div className="acc-score" style={{ color: 'var(--text)' }}>
             {report.white.accuracy.toFixed(1)}%
           </div>
           <div className="hint-text">Result: {meta.result}</div>
@@ -230,7 +230,7 @@ export function ReportPanel({
               }}
             >
               <MoveBadge classification={cls} size={16} />
-              <strong style={{ color: 'var(--text-primary)', minWidth: 74 }}>{m.label}</strong>
+              <strong style={{ color: 'var(--text)', minWidth: 74 }}>{m.label}</strong>
               <span>{m.legend}</span>
             </div>
           );
@@ -240,7 +240,7 @@ export function ReportPanel({
       {/* AI Coach Game Summary */}
       {report.aiSummary && (
         <div className="ai-box">
-          <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: 5, color: '#d8b4fe' }}>
+          <div style={{ fontSize: '0.72rem', fontWeight: 700, marginBottom: 5, color: 'var(--brand)' }}>
             AI COACH MATCH SUMMARY
           </div>
           {report.aiSummary}
@@ -257,7 +257,11 @@ export function ReportPanel({
           {aiSummaryLoading ? 'Generating Match Summary…' : 'Generate AI Coach Game Summary'}
         </button>
       )}
-      {aiSummaryError && <div className="error-banner">{aiSummaryError}</div>}
+      {aiSummaryError && (
+        <div className="error-banner" role="alert">
+          {aiSummaryError}
+        </div>
+      )}
 
       {/* Rank-Up Tips */}
       {renderTips('w', meta.white)}

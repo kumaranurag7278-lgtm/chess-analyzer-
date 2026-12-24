@@ -321,7 +321,11 @@ export function AccountModal({
             Keep me signed in on this browser (remember forever)
           </label>
 
-          {error && <div className="error-banner">{error}</div>}
+          {error && (
+            <div className="error-banner" role="alert">
+              {error}
+            </div>
+          )}
 
           <button type="submit" className="btn btn-primary" disabled={loading || !username.trim()}>
             {loading ? <Loader2 size={15} className="spin" /> : <UserCheck size={15} />}

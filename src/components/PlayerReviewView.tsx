@@ -202,6 +202,7 @@ export function PlayerReviewView({
             <button
               type="button"
               className={`modal-tab ${platform === 'chesscom' ? 'active' : ''}`}
+              aria-pressed={platform === 'chesscom'}
               onClick={() => setPlatform('chesscom')}
             >
               Chess.com
@@ -209,6 +210,7 @@ export function PlayerReviewView({
             <button
               type="button"
               className={`modal-tab ${platform === 'lichess' ? 'active' : ''}`}
+              aria-pressed={platform === 'lichess'}
               onClick={() => setPlatform('lichess')}
             >
               Lichess
@@ -273,7 +275,11 @@ export function PlayerReviewView({
           )}
         </form>
 
-        {scanError && <div className="error-banner">{scanError}</div>}
+        {scanError && (
+          <div className="error-banner" role="alert">
+            {scanError}
+          </div>
+        )}
 
         {/* Live Streaming Progress Card */}
         {isScanning && (
@@ -524,13 +530,17 @@ export function PlayerReviewView({
 
                 {report.aiSummary && (
                   <div className="ai-box">
-                    <div style={{ fontSize: '0.7rem', fontWeight: 700, marginBottom: 4, color: '#d8b4fe' }}>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 700, marginBottom: 4, color: 'var(--brand)' }}>
                       AI COACH PLAYER SUMMARY
                     </div>
                     {report.aiSummary}
                   </div>
                 )}
-                {aiSummaryError && <div className="error-banner">{aiSummaryError}</div>}
+                {aiSummaryError && (
+                  <div className="error-banner" role="alert">
+                    {aiSummaryError}
+                  </div>
+                )}
 
                 {/* MOVE QUALITY & PIECE / PHASE BREAKDOWN */}
                 {filteredReport.totalGames > 0 && (
@@ -781,7 +791,7 @@ export function PlayerReviewView({
                                   <div className="weakness-expanded-body">
                                     <div className="what-to-do-box">
                                       <div className="what-to-do-copy">
-                                        <strong style={{ color: '#9ed367' }}>What to do: </strong>
+                                        <strong style={{ color: 'var(--class-best)' }}>What to do: </strong>
                                         {buildCategoryAdvice(w.category, filteredReport)}
                                       </div>
                                       {(() => {
@@ -1000,7 +1010,16 @@ export function PlayerReviewView({
                                     stroke="#0b0f17"
                                     strokeWidth="1"
                                     style={{ cursor: 'pointer' }}
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label={`Move ${m.moveNumber ?? Math.ceil(m.ply / 2)}: ${m.san ?? ''} (-${m.winLoss}%)`}
                                     onClick={() => onOpenGameAtPly(g.bundle, m.ply, g.userSide)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        onOpenGameAtPly(g.bundle, m.ply, g.userSide);
+                                      }
+                                    }}
                                   >
                                     <title>{`Move ${m.moveNumber ?? Math.ceil(m.ply / 2)}: ${m.san ?? ''} (-${m.winLoss}%)`}</title>
                                   </circle>
@@ -1015,9 +1034,18 @@ export function PlayerReviewView({
                                   stroke="#ffffff"
                                   strokeWidth="1.2"
                                   style={{ cursor: 'pointer' }}
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-label={`Collapse: Move ${collapse.collapseMoveNumber} ${collapse.collapseSan} (-${collapse.winLoss}%)`}
                                   onClick={() =>
                                     onOpenGameAtPly(g.bundle, collapse.collapsePly, g.userSide)
                                   }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      onOpenGameAtPly(g.bundle, collapse.collapsePly, g.userSide);
+                                    }
+                                  }}
                                 >
                                   <title>{`Collapse: Move ${collapse.collapseMoveNumber} ${collapse.collapseSan} (-${collapse.winLoss}%)`}</title>
                                 </circle>

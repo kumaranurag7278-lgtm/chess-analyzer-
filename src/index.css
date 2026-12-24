@@ -112,6 +112,8 @@ body,
   font-family: var(--font-sans);
   font-size: var(--text-sm);
   -webkit-font-smoothing: antialiased;
+  --bg-app: var(--bg);
+  --text-primary: var(--text);
   line-height: 1.5;
 }
 
@@ -1129,6 +1131,8 @@ dialog::backdrop {
   padding: 10px 12px;
   font-size: 0.84rem;
   color: var(--text);
+  --bg-app: var(--bg);
+  --text-primary: var(--text);
   line-height: 1.5;
 }
 
@@ -2062,9 +2066,9 @@ dialog::backdrop {
 
 .proof-fix {
   font-size: 0.79rem;
-  background: rgba(129, 182, 76, 0.1);
+  background: rgba(129, 182, 76, 0.14);
   border-left: 2px solid var(--accent);
-  color: #e4f2d5;
+  color: var(--text);
   padding: 6px 10px;
   border-radius: 4px;
 }
@@ -2288,7 +2292,7 @@ dialog::backdrop {
   background: rgba(129, 182, 76, 0.12);
   border: 1px solid rgba(129, 182, 76, 0.3);
   font-size: 0.8rem;
-  color: #e4f2d5;
+  color: var(--text);
   line-height: 1.45;
 }
 
@@ -2772,6 +2776,8 @@ dialog::backdrop {
   margin: 0;
   max-width: 70ch;
   font-size: var(--text-sm);
+  --bg-app: var(--bg);
+  --text-primary: var(--text);
   line-height: 1.5;
   color: var(--text-secondary);
 }
@@ -3198,6 +3204,30 @@ dialog::backdrop {
 
   .nav-btn.hide-sm {
     display: none;
+  }
+
+  .eg-metrics-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  @media (max-width: 640px) {
+    .top {
+      padding: 10px 12px;
+      gap: 4px;
+    }
+
+    .logo {
+      font-size: 16px;
+    }
+
+    .nav-btn {
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+
+    .eg-metrics-grid {
+      grid-template-columns: 1fr;
+    }
   }
 }
 

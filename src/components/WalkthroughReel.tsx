@@ -360,6 +360,8 @@ export function WalkthroughReel({
               <button
                 key={c.id}
                 type="button"
+                role="tab"
+                aria-selected={isCurrent}
                 className={`reel-dot ${isCurrent ? 'current' : ''} ${isPast ? 'past' : ''}`}
                 style={{
                   backgroundColor: isCurrent || isPast ? dotColor : '#403d39',
@@ -388,7 +390,7 @@ export function WalkthroughReel({
               </p>
               {report.topFixes[0] && (
                 <div className="better-box" style={{ textAlign: 'left', width: '100%' }}>
-                  <strong style={{ color: '#9ed367' }}>{report.topFixes[0].title}</strong>
+                  <strong style={{ color: 'var(--class-best)' }}>{report.topFixes[0].title}</strong>
                   <div style={{ marginTop: 4 }}>{report.topFixes[0].action}</div>
                 </div>
               )}

@@ -217,7 +217,11 @@ export function ImportModal({
           ))}
         </div>
 
-        {error && <div className="error-banner">{error}</div>}
+        {error && (
+          <div className="error-banner" role="alert">
+            {error}
+          </div>
+        )}
 
         {tab === 'pgn' && (
           <>
